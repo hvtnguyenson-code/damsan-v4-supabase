@@ -3703,6 +3703,45 @@ protocol091.mockSupabase.rpc=async(name,params)=>{if(name==='rpc_hoc_sinh_receiv
 await protocol091.api.receiveFinalSubmission();
 assert(called091 && called091.p_so_lan===88 && called091.p_student_reset_version===1 && !('p_hs_id' in called091),"new receipt protocol carries persisted violation metadata");
 
+// A same-attempt re-login while a previous receive is in flight must re-arm recovery.
+const reauth091=createStudentEnvironment();
+reauth091.api.setState({hs_id:'hs-reauth091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'101'});
+reauth091.api.setIsExamActive(true);
+reauth091.sandbox.setTimeout=()=>123;
+assert.strictEqual(reauth091.api.finalizeSubmissionOnce(true),true);
+const reauthKey091='final_damsan_room-091_hs-reauth091';
+const original091=JSON.parse(reauth091.localStore.get(reauthKey091));
+let finishOldAuth091;
+let reauthReceiveCalls091=[];
+reauth091.mockSupabase.rpc=async(name,params)=>{
+  if(name==='rpc_hoc_sinh_receive_submission'){
+    reauthReceiveCalls091.push(params);
+    if(reauthReceiveCalls091.length===1) return new Promise(resolve=>{finishOldAuth091=resolve;});
+    return {data:{status:'received',submission_id:'reauth-receipt',attempt_id:original091.attempt_id,received_at:'2026-12-09T00:00:00Z'},error:null};
+  }
+  if(name==='rpc_hoc_sinh_submission_receipt_status') return {data:{status:'missing',reset_confirmed:false,room_exists:true},error:null};
+  if(name==='rpc_hoc_sinh_grade_submission') return {data:{status:'graded'},error:null};
+  return {data:null,error:null};
+};
+const oldAuthSend091=reauth091.api.receiveFinalSubmission();
+reauth091.sandbox.handleStudentInvalidSession('expired',{silent:true});
+assert(reauth091.api.completeStudentAuthenticatedSession({status:'success',student_token:'renewed-091',student_expires_at:new Date(Date.now()+86400000).toISOString(),user:{id:'hs-reauth091',truong_id:'sch-091',ma_hs:'HS091',ho_ten:'Test',lop:'12A'}}));
+await reauth091.api.resumeSavedSubmission();
+assert.strictEqual(reauthReceiveCalls091.length,1,'re-login does not overlap old receive');
+const reauthTimers091=[];
+reauth091.sandbox.setTimeout=(fn,ms)=>{reauthTimers091.push({fn,ms});return 1000+reauthTimers091.length;};
+finishOldAuth091({data:{status:'error',code:'invalid_session'},error:null});
+await oldAuthSend091;
+assert.strictEqual(reauth091.api.getIsSubmitting(),false);
+assert.strictEqual(JSON.parse(reauth091.localStore.get(reauthKey091)).attempt_id,original091.attempt_id);
+assert.notStrictEqual(reauth091.api.getDelayedRetryTimer(),null,'same attempt renewed session rearms retry');
+assert.strictEqual(reauthTimers091.length,1);
+await reauthTimers091[0].fn();
+assert.strictEqual(reauthReceiveCalls091.length,2);
+assert.strictEqual(reauthReceiveCalls091[1].p_student_token,'renewed-091');
+assert.strictEqual(reauthReceiveCalls091[1].p_attempt_id,original091.attempt_id);
+assert.deepStrictEqual(reauthReceiveCalls091[1].p_raw_answers,original091.raw_answers);
+assert.strictEqual(JSON.parse(reauth091.localStore.get('receipt_damsan_room-091_hs-reauth091')).submission_id,'reauth-receipt');
 console.log('EXAM_RUNTIME_RELIABILITY_091_PASS');
 
 for (let i = 25; i <= 201; i++) {

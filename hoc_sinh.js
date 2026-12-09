@@ -3203,10 +3203,10 @@ async function receiveFinalSubmission() {
                 scheduleDelayedSubmissionRetry();
             }
         }
-        // A new attempt may have been finalized while this operation owned the send flag.
+        // A newer attempt or renewed session may need recovery after the old send releases its flag.
         if (!isAttemptContextCurrent(receiveContext) || !isCurrentFinalAttempt(snapshot)) {
             const pending = getFinalSnapshot();
-            if (pending?.state === SUBMISSION_STATE.FINAL_PENDING && finalAttemptKey(pending) !== finalAttemptKey(snapshot) && getStudentToken() && !pending.recovery_archive_failed
+            if (pending?.state === SUBMISSION_STATE.FINAL_PENDING && getStudentToken() && !pending.recovery_archive_failed
                 && !isReceiptConflict(pending) && !studentSessionInvalidated) scheduleDelayedSubmissionRetry();
         }
         }
