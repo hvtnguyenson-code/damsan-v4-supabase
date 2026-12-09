@@ -218,6 +218,7 @@ const testHocSinhCode = clientSource + `
   persistFinalSnapshotVerified,
   finalizeSubmissionOnce,
   archiveBeforeRuntimeReset,
+  setSupportsViolation091: v => { supportsViolation091 = v; },
   callRpcWithTimeout,
   scheduleDelayedSubmissionRetry,
   clearSubmissionRetryTimer,
@@ -3633,6 +3634,31 @@ assert.strictEqual(conflicting091.api.finalizeSubmissionOnce(true),true);
 await conflicting091.api.receiveFinalSubmission();
 assert.strictEqual(JSON.parse(conflicting091.localStore.get('final_damsan_room-091_hs-conf091')).state,'FINAL_PENDING');
 assert.strictEqual(conflicting091.localStore.has('receipt_damsan_room-091_hs-conf091'),false);
+const archived091=createStudentEnvironment();
+archived091.api.setState({hs_id:'hs-arch091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091',isOffline:true});
+archived091.api.setIsExamActive(true);
+assert.strictEqual(archived091.api.finalizeSubmissionOnce(true,true),true);
+const archivedKey091='final_damsan_room-091_hs-arch091';
+const write091=archived091.sandbox.localStorage.setItem;
+archived091.sandbox.localStorage.setItem=(k,v)=>{if(k.startsWith('recovery_damsan_')) throw Error('quota'); return write091(k,v);};
+assert.strictEqual(archived091.api.archiveBeforeRuntimeReset('targeted_reset'),false);
+assert.strictEqual(JSON.parse(archived091.localStore.get(archivedKey091)).recovery_archive_failed,true);
+const stale091=createStudentEnvironment();
+stale091.api.setState({hs_id:'hs-stale091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091'});
+stale091.api.setIsExamActive(true);
+assert.strictEqual(stale091.api.finalizeSubmissionOnce(true),true);
+let finish091;
+stale091.mockSupabase.rpc=async name=>name==='rpc_hoc_sinh_receive_submission'?new Promise(resolve=>{finish091=resolve;}):{data:null,error:null};
+stale091.sandbox.setTimeout=()=>123;
+const pending091=stale091.api.receiveFinalSubmission();
+const staleKey091='final_damsan_room-091_hs-stale091';
+const old091=JSON.parse(stale091.localStore.get(staleKey091));
+stale091.api.setState({student_reset_version:1});
+stale091.localStore.set(staleKey091,JSON.stringify({...old091,attempt_id:'new-091',student_reset_version:1}));
+finish091({data:{status:'received',submission_id:'old-receipt',attempt_id:old091.attempt_id,received_at:'2026-12-09T00:00:00Z'},error:null});
+await pending091;
+assert.strictEqual(JSON.parse(stale091.localStore.get(staleKey091)).attempt_id,'new-091');
+assert.strictEqual(stale091.localStore.has('receipt_damsan_room-091_hs-stale091'),false);
 console.log('EXAM_RUNTIME_RELIABILITY_091_PASS');
 
 for (let i = 25; i <= 201; i++) {

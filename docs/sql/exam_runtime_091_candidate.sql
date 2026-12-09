@@ -15,7 +15,7 @@ revoke all on public.exam_attempt_violations_091 from public,anon,authenticated;
 
 create or replace function public.rpc_hoc_sinh_record_violation_091(
  p_student_token text,p_phong_id uuid,p_room_opened_at bigint,p_student_reset_version bigint,p_so_lan integer
-) returns jsonb language plpgsql security definer set search_path=public as $$
+) returns jsonb language plpgsql security definer set search_path='' as $
 declare v_hs uuid; v_student record; v_room record; v_reset bigint;
 begin
  v_hs:=public._student_session_hs_id(p_student_token);
@@ -148,14 +148,14 @@ revoke all on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,tex
 grant execute on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,text,jsonb,timestamptz,bigint,bigint) to anon,authenticated;
 create or replace function public.rpc_hoc_sinh_receive_submission(
  p_student_token text,p_attempt_id uuid,p_phong_id uuid,p_ma_de text,p_raw_answers jsonb,p_client_submitted_at timestamptz,p_room_opened_at bigint
-) returns jsonb language sql security definer set search_path=public as $$
+) returns jsonb language sql security definer set search_path='' as $
  select public.rpc_hoc_sinh_receive_submission(p_student_token,p_attempt_id,p_phong_id,p_ma_de,p_raw_answers,p_client_submitted_at,p_room_opened_at,0::bigint)
 $$;
 revoke all on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,text,jsonb,timestamptz,bigint) from public,anon,authenticated;
 grant execute on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,text,jsonb,timestamptz,bigint) to anon,authenticated;
 create or replace function public.rpc_hoc_sinh_receive_submission_091(
  p_student_token text,p_attempt_id uuid,p_phong_id uuid,p_ma_de text,p_raw_answers jsonb,p_client_submitted_at timestamptz,p_room_opened_at bigint,p_student_reset_version bigint,p_so_lan integer
-) returns jsonb language plpgsql security definer set search_path=public as $$
+) returns jsonb language plpgsql security definer set search_path='' as $
 declare v_result jsonb;
 begin
  if p_so_lan is null or p_so_lan not in (0,1,2,3,88) then return jsonb_build_object('status','error','code','invalid_violation'); end if;
@@ -531,7 +531,7 @@ begin
   return jsonb_build_object('status','success','room',jsonb_build_object(
     'id',v_room.id,'trang_thai',v_room.trang_thai,'thoi_gian',v_room.thoi_gian,
     'thoi_gian_mo',v_room.thoi_gian_mo,'doi_tuong',v_room.doi_tuong,'mon_hoc',v_room.mon_hoc,
-    'student_reset_version',v_reset_version,'server_now_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint
+    'student_reset_version',v_reset_version,'server_now_ms',floor(extract(epoch from clock_timestamp())*1000)::bigint,'violation_protocol',91
   ));
 end;
 $function$;

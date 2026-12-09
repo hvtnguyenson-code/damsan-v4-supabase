@@ -18,3 +18,6 @@ Do not deploy an incomplete schema or loosen Part II. Cross-device draft sync is
 
 ## CP05 hold
 One branch/PR; full CI and independent review, hardware verification and DB plan decision. No merge/deploy until release gates and current room status checked. Do not claim all of #218 complete.
+
+## CP03 candidate implementation (not applied)
+`docs/sql/exam_runtime_091_candidate.sql` implements generation-keyed evidence, room lock during targeted reset, legacy receipt wrapper, same-attempt receipt only, grading merge without changing arithmetic, and additive room-info server clock + protocol flag. The teacher dashboard merges evidence without inventing a DB score row. Mixed-client legacy violation RPC remains a known rollout limitation; do not assert all old clients are generation-safe. Verify fixture and independent review before migration. No automatic OS-warning exemption or cloud draft sync.

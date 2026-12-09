@@ -91,6 +91,8 @@ let state = { truong_id: null, hs_id: null, ma_hs: '', ho_ten: '', lop: '', phon
 let realtimeChannel = null;
 let activeRoomSyncPollTimer = null;
 let activeRoomSyncInFlight = false;
+let activeReceiveOperation = null;
+let supportsViolation091 = false;
 let realtimeResultChannel = null;   // [Fix 1B] Channel riêng cho màn kết quả sau khi nộp bài
 let realtimeResultCleanupTimer = null; // Timer tự dọn channel sau 30 phút
 let postReceiptLifecycleChannel = null;   // P0-006A: Watcher độc lập theo dõi vòng đời phòng sau receipt
@@ -178,7 +180,7 @@ let deferredReloadNeeded = false;
 let refreshing = false;
 let studentAuthBusy = false;
 const RUNTIME_DIAGNOSTIC_KEY = 'damsan_runtime_diagnostic_v1';
-const RUNTIME_DIAGNOSTIC_EVENTS = new Set(['clock_ok','clock_unavailable','auth_transport','offline','online','urgent_submit','archive_blocked','receipt_conflict','stale_response','receive_transport']);
+const RUNTIME_DIAGNOSTIC_EVENTS = new Set(['clock_ok','clock_unavailable','auth_transport','offline','online','urgent_submit','archive_blocked','receipt_conflict','stale_response','receive_transport','violation_transport']);
 function recordRuntimeDiagnostic(event) {
     if (!RUNTIME_DIAGNOSTIC_EVENTS.has(event)) return;
     try {
@@ -189,6 +191,34 @@ function recordRuntimeDiagnostic(event) {
         recent.push({ event, t: Date.now(), version: VERSION });
         localStorage.setItem(RUNTIME_DIAGNOSTIC_KEY, JSON.stringify(recent));
     } catch (_) { /* Diagnostics never block an exam. */ }
+}
+
+function captureAttemptContext() {
+    return { hs_id: state.hs_id, truong_id: state.truong_id, phong_id: state.phong_id,
+        room_opened_at: state.room_opened_at, reset_version: Number(state.student_reset_version || 0),
+        token: getStudentToken() };
+}
+function isAttemptContextCurrent(c) {
+    return c.hs_id === state.hs_id && c.truong_id === state.truong_id && c.phong_id === state.phong_id
+        && String(c.room_opened_at) === String(state.room_opened_at)
+        && c.reset_version === Number(state.student_reset_version || 0) && c.token === getStudentToken();
+}
+function normalizedViolationCount(value) {
+    const n = Number(value);
+    return n === 88 ? 88 : Number.isInteger(n) && n >= 1 && n <= 3 ? n : 0;
+}
+async function reportStudentViolation(count, protocol091 = supportsViolation091, context = captureAttemptContext()) {
+    const n = normalizedViolationCount(count);
+    if (!n || !context.phong_id || !context.token || !isAttemptContextCurrent(context) || state.isOffline) return;
+    try {
+        const params = { p_student_token: context.token, p_phong_id: context.phong_id, p_so_lan: n };
+        if (protocol091) {
+            params.p_room_opened_at = context.room_opened_at;
+            params.p_student_reset_version = context.reset_version;
+        }
+        const result = await _supabase.rpc(protocol091 ? 'rpc_hoc_sinh_record_violation_091' : 'rpc_hoc_sinh_update_violation', params);
+        if (result?.error || result?.data?.status !== 'success') recordRuntimeDiagnostic('violation_transport');
+    } catch (_) { recordRuntimeDiagnostic('violation_transport'); }
 }
 
 function isStudentAuthInteractionActive() {
@@ -1730,6 +1760,7 @@ async function joinRoom(maPhongAuto = null) {
         }
 
         let phongData = null;
+        const roomRequestStarted = Date.now();
         const { data: rpcRoomData, error: rpcRoomErr } = await _supabase.rpc('rpc_hoc_sinh_room_info', {
             p_student_token: token,
             p_ma_phong: maPhong
@@ -1743,6 +1774,7 @@ async function joinRoom(maPhongAuto = null) {
             }
             throw new Error(rpcRoomData?.message || "Không tìm thấy phòng thi này!");
         }
+        const roomRequestFinished = Date.now();
         phongData = rpcRoomData.room;
 
         if (!phongData) throw new Error("Không tìm thấy phòng thi này!");
@@ -1778,12 +1810,14 @@ async function joinRoom(maPhongAuto = null) {
                 clearAutoSubmitInitialSendTimer();
                 clearActiveSubmissionKeys();
                 localStorage.removeItem('fatal_violation_' + state.ma_hs + '_' + state.phong_id);
+                activeReceiveOperation = null;
                 isSubmitting = false;
             }
         }
 
         state.room_opened_at = authoritativeRoomOpenedAt;
         state.student_reset_version = authoritativeStudentResetVersion;
+        supportsViolation091 = phongData.violation_protocol === 91;
         kichHoatLienKetRealtime();
 
         const { data: statusData, error: statusError } = await _supabase.rpc('rpc_hoc_sinh_result_status', {
@@ -1825,7 +1859,9 @@ async function joinRoom(maPhongAuto = null) {
 
         let finalSnapshot = getFinalSnapshot();
         if (finalSnapshot && finalSnapshot.state !== SUBMISSION_STATE.FINAL_PENDING) {
+            const recoveryContext = captureAttemptContext();
             finalSnapshot = await reconcileSavedSubmission(finalSnapshot);
+            if (!isAttemptContextCurrent(recoveryContext)) return;
         }
         if (phongData.trang_thai !== 'MO_PHONG' && !finalSnapshot) throw new Error("Phòng thi hiện đang bị khóa!");
 
@@ -1852,7 +1888,12 @@ async function joinRoom(maPhongAuto = null) {
             return;
         }
 
-        await dongBoGiamSatThoiGian();
+        const serverNow = Number(phongData.server_now_ms);
+        if (Number.isFinite(serverNow) && serverNow > 0 && roomRequestFinished >= roomRequestStarted
+            && roomRequestFinished - roomRequestStarted <= 5000) {
+            serverTimeOffset = serverNow - (roomRequestStarted + roomRequestFinished) / 2;
+            recordRuntimeDiagnostic('clock_ok');
+        } else await dongBoGiamSatThoiGian();
 
         if (!token) {
             clearStudentAuthSession();
@@ -1900,7 +1941,9 @@ async function joinRoom(maPhongAuto = null) {
 
 function archiveBeforeRuntimeReset(reason) {
     const snapshot = getFinalSnapshot();
-    if (!snapshot || archiveFinalSnapshot(snapshot, reason)) return true;
+    if (!snapshot && !localStorage.getItem(submissionKeys().final)) return true;
+    if (snapshot && archiveFinalSnapshot(snapshot, reason)) return true;
+    if (snapshot) { try { localStorage.setItem(submissionKeys().final, JSON.stringify({ ...snapshot, recovery_archive_failed: true })); } catch (_) {} }
     clearSubmissionRetryTimer();
     clearAutoSubmitInitialSendTimer();
     lockExamForFinalSubmission('Bài cũ đang được giữ an toàn. Báo giáo viên.');
@@ -1917,17 +1960,19 @@ async function syncActiveRoomRuntime(reason = 'poll') {
     const token = getStudentToken();
     if (!token) return;
     activeRoomSyncInFlight = true;
+    const syncContext = captureAttemptContext();
     try {
         const { data, error } = await _supabase.rpc('rpc_hoc_sinh_runtime_sync', {
             p_student_token: token,
             p_phong_id: state.phong_id
         });
+        if (!isAttemptContextCurrent(syncContext)) { recordRuntimeDiagnostic('stale_response'); return; }
         if (error || !data) return;
         if (data.code === 'invalid_session') {
             handleStudentInvalidSession(data.message);
             return;
         }
-        if (data.status === 'missing' || !data.room) {
+        if (data.status === 'missing' && data.room_exists === false) {
             if (!archiveBeforeRuntimeReset('room_deleted_runtime')) return;
             clearActiveSubmissionKeys();
             state.phong_id = null; state.room_opened_at = null; state.student_reset_version = 0;
@@ -1938,6 +1983,7 @@ async function syncActiveRoomRuntime(reason = 'poll') {
             timPhongThiTuDong();
             return;
         }
+        if (data.status !== 'success' || !data.room) return;
         const room = data.room;
         const norm = v => (v === null || v === undefined) ? null : String(v);
         const roomGenerationChanged = norm(state.room_opened_at) !== norm(room.thoi_gian_mo);
@@ -2400,12 +2446,7 @@ function xuLyGianLan(reason = 'Hành vi nghi vấn') {
         const forensicData = JSON.stringify(antiCheatRuntime);
         // [Fix Perf] Fire-and-forget: tránh chiếm Supabase connection pool trong lúc thi.
         // so_lan_vi_pham được sync chính xác khi nộp bài (gradeAndSubmit).
-        try {
-            const token = getStudentToken();
-            if (state.phong_id && token) {
-                _supabase.rpc('rpc_hoc_sinh_update_violation', { p_student_token: token, p_phong_id: state.phong_id, p_so_lan: cheatCount }).then(() => {});
-            }
-        } catch(e) { console.warn('[violation-write]', e); }
+        void reportStudentViolation(cheatCount);
 
         try { localStorage.setItem('fatal_violation_' + state.ma_hs + '_' + state.phong_id, 'true'); } catch (_) {}
 
@@ -2427,12 +2468,7 @@ function xuLyGianLan(reason = 'Hành vi nghi vấn') {
 
     // [Fix Perf] Fire-and-forget: tránh chiếm Supabase connection pool trong lúc thi.
     // so_lan_vi_pham được sync chính xác khi nộp bài (gradeAndSubmit).
-    try {
-        const token = getStudentToken();
-        if (state.phong_id && token) {
-            _supabase.rpc('rpc_hoc_sinh_update_violation', { p_student_token: token, p_phong_id: state.phong_id, p_so_lan: cheatCount }).then(() => {});
-        }
-    } catch(e) { console.warn('[violation-write]', e); }
+    void reportStudentViolation(cheatCount);
 
     const warningEl = document.getElementById('cheat-warning');
     const msgEl = warningEl ? warningEl.querySelector('p') : null;
@@ -2544,6 +2580,7 @@ function archiveFinalSnapshot(snapshot, reason) {
     try {
         const key = `recovery_damsan_${snapshot.phong_id}_${snapshot.hs_id}_${snapshot.attempt_id}`;
         const evidence = JSON.parse(JSON.stringify(snapshot));
+        delete evidence.recovery_archive_failed;
         const matches = archive => archive
             && archive.attempt_id === evidence.attempt_id
             && archive.room_opened_at === evidence.room_opened_at
@@ -2574,6 +2611,7 @@ function clearActiveSubmissionKeys() {
 }
 
 async function reconcileSavedSubmission(snapshot) {
+    const reconcileContext = captureAttemptContext();
     try {
         const token = getStudentToken();
         if (!token) return snapshot; // Missing or expired token is not evidence of reset; preserve final data.
@@ -2584,13 +2622,14 @@ async function reconcileSavedSubmission(snapshot) {
             p_phong_id: snapshot.phong_id,
             p_room_opened_at: snapshot.room_opened_at
         });
-        if (error) return snapshot; // A network failure is never evidence of an admin reset.
+        if (error || !isAttemptContextCurrent(reconcileContext) || !isCurrentFinalAttempt(snapshot)) return snapshot; // Never act on stale/network evidence.
         if (data?.code === 'invalid_session') return snapshot; // Invalid session is never evidence of reset.
         if (data?.status === 'missing' && data?.reset_confirmed === true) {
             const archived = archiveFinalSnapshot(snapshot, data.room_exists === false ? 'room_deleted' : 'room_attempt_changed');
             if (!archived) {
                 console.warn('Reset confirmed but final evidence could not be archived; active keys preserved.');
                 snapshot.recovery_archive_failed = true;
+                try { localStorage.setItem(submissionKeys().final, JSON.stringify(snapshot)); } catch (_) {}
                 return snapshot;
             }
             clearActiveSubmissionKeys();
@@ -2638,7 +2677,9 @@ async function resumeSavedSubmission() {
             (state.isOffline ? ' Hệ thống sẽ tự gửi khi có mạng.' : ' Đang tự động đồng bộ lên máy chủ...') + '</p>';
     }
     if (state.isOffline) { return true; }
+    const resumeContext = captureAttemptContext();
     snapshot = await reconcileSavedSubmission(snapshot);
+    if (!isAttemptContextCurrent(resumeContext)) return true;
     if (!snapshot) return false;
     if (snapshot.recovery_archive_failed === true) {
         if (!recoveryArchiveFailureNoticeShown) {
@@ -2725,6 +2766,7 @@ function persistFinalSnapshotVerified(snapshot) {
         if (!parsed.state || parsed.state !== snapshot.state) {
             throw new Error('state không khớp sau khi lưu');
         }
+        if (Number(parsed.violation_count || 0) !== Number(snapshot.violation_count || 0) || Number(parsed.violation_protocol || 0) !== Number(snapshot.violation_protocol || 0)) throw new Error('Violation metadata mismatch');
         if (!Array.isArray(parsed.raw_answers)) {
             throw new Error('raw_answers không phải là mảng sau khi lưu');
         }
@@ -2787,6 +2829,8 @@ function finalizeSubmissionOnce(autoSubmit = false, urgent = false) {
             room_opened_at: state.room_opened_at,
             student_reset_version: Number(state.student_reset_version || 0),
             raw_answers: collectAnswers(),
+            violation_count: normalizedViolationCount(cheatCount),
+            violation_protocol: supportsViolation091 ? 91 : 0,
             client_submitted_at: new Date().toISOString(),
             auto_submit: Boolean(autoSubmit)
         };
@@ -2965,7 +3009,7 @@ function reportDifferentAttemptReceipt() {
 async function receiveFinalSubmission() {
     clearAutoSubmitInitialSendTimer();
     const snapshot = getFinalSnapshot();
-    if (!snapshot || isSubmitting || state.isOffline) return;
+    if (!snapshot || snapshot.recovery_archive_failed || isSubmitting || state.isOffline) return;
     if (snapshot.state === SUBMISSION_STATE.GRADED) return;
     const existingReceipt = getSubmissionReceipt();
     if (snapshot.state === SUBMISSION_STATE.SERVER_RECEIVED && existingReceipt?.submission_id) {
@@ -2984,13 +3028,16 @@ async function receiveFinalSubmission() {
         return;
     }
 
+    const receiveContext = captureAttemptContext();
+    const operation = {};
+    activeReceiveOperation = operation;
     isSubmitting = true;
     let shouldScheduleRetry = false;
     let lastError = null;
     try {
         let res = null;
         try {
-            res = await callRpcWithTimeout(_supabase.rpc('rpc_hoc_sinh_receive_submission', {
+            const params = {
                 p_student_token: token,
                 p_attempt_id: snapshot.attempt_id,
                 p_phong_id: snapshot.phong_id,
@@ -2999,8 +3046,12 @@ async function receiveFinalSubmission() {
                 p_client_submitted_at: snapshot.client_submitted_at,
                 p_room_opened_at: snapshot.room_opened_at,
                 p_student_reset_version: Number(snapshot.student_reset_version || 0)
-            }), RECEIVE_RPC_TIMEOUT_MS);
+            };
+            const protocol091 = snapshot.violation_protocol === 91 && normalizedViolationCount(snapshot.violation_count) > 0;
+            if (protocol091) params.p_so_lan = normalizedViolationCount(snapshot.violation_count);
+            res = await callRpcWithTimeout(_supabase.rpc(protocol091 ? 'rpc_hoc_sinh_receive_submission_091' : 'rpc_hoc_sinh_receive_submission', params), RECEIVE_RPC_TIMEOUT_MS);
         } catch (rpcErr) {
+            if (!isAttemptContextCurrent(receiveContext) || !isCurrentFinalAttempt(snapshot)) { recordRuntimeDiagnostic('stale_response'); return; }
             lastError = rpcErr?.message || 'Lỗi mạng hoặc timeout';
             console.warn('Receive submission transport/timeout error:', lastError);
             recordRuntimeDiagnostic('receive_transport');
@@ -3013,6 +3064,7 @@ async function receiveFinalSubmission() {
             return;
         }
 
+        if (!isAttemptContextCurrent(receiveContext) || !isCurrentFinalAttempt(snapshot)) { recordRuntimeDiagnostic('stale_response'); return; }
         const { data, error } = res || {};
         if (!error && data && data.status === 'received' && data.submission_id && data.received_at) {
             if (!isCurrentFinalAttempt(snapshot)) {
@@ -3084,6 +3136,7 @@ async function receiveFinalSubmission() {
             return;
         }
 
+        if (!error && data?.code === 'submission_conflict') { clearSubmissionRetryTimer(); clearAutoSubmitInitialSendTimer(); reportDifferentAttemptReceipt(); return; }
         if (!error && data && (data.status === 'error' || data.code)) {
             clearSubmissionRetryTimer();
             clearAutoSubmitInitialSendTimer();
@@ -3110,8 +3163,10 @@ async function receiveFinalSubmission() {
         console.error('Unexpected exception during receive submission:', unexpectedEx);
         shouldScheduleRetry = true;
     } finally {
+        if (activeReceiveOperation === operation) {
+        activeReceiveOperation = null;
         isSubmitting = false;
-        if (shouldScheduleRetry) {
+        if (shouldScheduleRetry && isAttemptContextCurrent(receiveContext) && isCurrentFinalAttempt(snapshot)) {
             const currentSnap = getFinalSnapshot();
             if (currentSnap && currentSnap.state === SUBMISSION_STATE.FINAL_PENDING && !studentSessionInvalidated) {
                 // Schedule even if the browser has switched to offline meanwhile.
@@ -3119,18 +3174,23 @@ async function receiveFinalSubmission() {
                 scheduleDelayedSubmissionRetry();
             }
         }
+        }
     }
 }
 
 async function requestGrading(submissionId) {
     if (studentSessionInvalidated || isGradingSubmission || state.isOffline) return;
     isGradingSubmission = true;
+    const gradingContext = captureAttemptContext();
+    const gradingSnapshot = getFinalSnapshot();
+    const gradingCount = normalizedViolationCount(gradingSnapshot?.violation_count ?? cheatCount);
     try {
         const token = getStudentToken();
         if (!token) throw new Error('No student token');
         let data = null; let error = null;
         for (let attempt = 1; attempt <= 3; attempt++) {
             ({ data, error } = await _supabase.rpc('rpc_hoc_sinh_grade_submission', { p_student_token: token, p_submission_id: submissionId }));
+            if (!isAttemptContextCurrent(gradingContext) || (gradingSnapshot && !isCurrentFinalAttempt(gradingSnapshot))) { recordRuntimeDiagnostic('stale_response'); return; }
             if (!error && data?.status === 'graded') break;
             if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 500 * attempt + Math.floor(Math.random() * 750)));
         }
@@ -3142,7 +3202,7 @@ async function requestGrading(submissionId) {
             if (typeof clearSubmissionRetryTimer === 'function') clearSubmissionRetryTimer();
             submissionRetryCount = 0;
         }
-        if (cheatCount > 0 && token) await _supabase.rpc('rpc_hoc_sinh_update_violation', { p_student_token: token, p_phong_id: state.phong_id, p_so_lan: cheatCount });
+        if (gradingCount > 0 && gradingSnapshot?.violation_protocol !== 91) await reportStudentViolation(gradingCount, false, gradingContext);
     } catch (e) {
         console.warn('Submission received; grading remains pending:', e.message);
     } finally {
