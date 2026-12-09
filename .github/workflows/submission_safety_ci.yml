@@ -459,7 +459,10 @@ jobs:
       - name: Isolated PostgreSQL 17.6 schema and RPC tests
         run: |
           psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_090_upgrade_baseline.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_090_upgrade_seed.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/sql/exam_runtime_091_candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_upgrade_assertions.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_assertions.sql
       - name: Concurrent targeted reset rejects an old pending receive
         run: bash tests/exam_runtime_091_race.sh

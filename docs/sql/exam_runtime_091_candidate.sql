@@ -1,4 +1,4 @@
--- #218 DB CANDIDATE ONLY. Review and isolated tests before migration approval.
+-- #218 DB upgrade, preserve live 090 RPC signatures including legacy defaults. Apply only after release gates.
 -- Existing live definitions captured 2026-12-09; scoring math unchanged.
 begin;
 create table if not exists public.exam_attempt_violations_091 (
@@ -147,7 +147,7 @@ $function$;
 revoke all on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,text,jsonb,timestamptz,bigint,bigint) from public,anon,authenticated;
 grant execute on function public.rpc_hoc_sinh_receive_submission(text,uuid,uuid,text,jsonb,timestamptz,bigint,bigint) to anon,authenticated;
 create or replace function public.rpc_hoc_sinh_receive_submission(
- p_student_token text,p_attempt_id uuid,p_phong_id uuid,p_ma_de text,p_raw_answers jsonb,p_client_submitted_at timestamptz,p_room_opened_at bigint
+ p_student_token text,p_attempt_id uuid,p_phong_id uuid,p_ma_de text,p_raw_answers jsonb,p_client_submitted_at timestamptz default null,p_room_opened_at bigint default null
 ) returns jsonb language sql security definer set search_path='' as $$
  select public.rpc_hoc_sinh_receive_submission(p_student_token,p_attempt_id,p_phong_id,p_ma_de,p_raw_answers,p_client_submitted_at,p_room_opened_at,0::bigint)
 $$;
