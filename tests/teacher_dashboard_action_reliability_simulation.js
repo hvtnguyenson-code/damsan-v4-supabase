@@ -800,20 +800,20 @@ async function runAllTests() {
   }
 
   // 26. Student HTML/JS exact: 20261103-autoheight-multiroom-094
-  console.log('Test DASH-ACT-26: Student cache bust and VERSION constant are exact 20261028-targeted-reset-recovery-089');
+  console.log('Test DASH-ACT-26: Student cache bust and VERSION constant are exact 20261209-ios-login-090');
   {
-    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261028-targeted-reset-recovery-089'),
-      'hoc_sinh.html must include hoc_sinh.js?v=20261028-targeted-reset-recovery-089');
-    assert(hsJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"),
-      'hoc_sinh.js must define const VERSION = 20261028-targeted-reset-recovery-089');
+    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261209-ios-login-090'),
+      'hoc_sinh.html must include hoc_sinh.js?v=20261209-ios-login-090');
+    assert(hsJsSource.includes("const VERSION = '20261209-ios-login-090';"),
+      'hoc_sinh.js must define const VERSION = 20261209-ios-login-090');
     console.log('  -> PASSED');
   }
 
-  // 27. sw.js exact: 20261028-targeted-reset-recovery-089
-  console.log('Test DASH-ACT-27: sw.js VERSION constant is exact 20261028-targeted-reset-recovery-089');
+  // 27. sw.js exact: 20261209-ios-login-090
+  console.log('Test DASH-ACT-27: sw.js VERSION constant is exact 20261209-ios-login-090');
   {
-    assert(swJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"),
-      'sw.js must define const VERSION = 20261028-targeted-reset-recovery-089');
+    assert(swJsSource.includes("const VERSION = '20261209-ios-login-090';"),
+      'sw.js must define const VERSION = 20261209-ios-login-090');
     console.log('  -> PASSED');
   }
 

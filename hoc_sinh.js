@@ -1,7 +1,7 @@
 const SUPABASE_URL = 'https://xcervjnwlchwfqvbeahy.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhjZXJ2am53bGNod2ZxdmJlYWh5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUwNzY4NjksImV4cCI6MjA5MDY1Mjg2OX0.xjrY4YPDb5Q9BTenHrh2dUOnmZbegtKSZQPqzyJdxBo';
 const _supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-const VERSION = '20261028-targeted-reset-recovery-089';
+const VERSION = '20261209-ios-login-090';
 
 // P0-007: Student token session helpers (ephemeral in sessionStorage only)
 function getStudentToken() {
@@ -176,8 +176,27 @@ let swUpdatePending = false;
 let swRegistration = null;
 let deferredReloadNeeded = false;
 let refreshing = false;
+let studentAuthBusy = false;
+
+function isStudentAuthInteractionActive() {
+    if (studentAuthBusy || pendingStudentPasswordProof) return true;
+    const focusId = document.activeElement?.id;
+    if (['ma_hs', 'mat_khau', 'new_password', 'confirm_password'].includes(focusId)) return true;
+    const loginVisible = document.getElementById('login-section')?.classList?.contains?.('active');
+    const changeVisible = document.getElementById('change-password-section')?.classList?.contains?.('active');
+    return Boolean((loginVisible && ['ma_hs', 'mat_khau'].some(id => document.getElementById(id)?.value)) ||
+        (changeVisible && ['new_password', 'confirm_password'].some(id => document.getElementById(id)?.value)));
+}
+
+function studentAuthErrorMessage(error) {
+    const message = String(error?.message || error || '');
+    if (/failed to fetch|load failed|fetch failed|networkerror|network request failed|fetchEvent\.respondWith|network connection|internet connection/i.test(message))
+        return 'Không kết nối được máy chủ. Kiểm tra Wi-Fi hoặc dữ liệu di động, rồi thử lại. Không cần xóa ứng dụng.';
+    return message || 'Không thể xác thực. Vui lòng thử lại.';
+}
 
 function isAppInSafeStateForUpdate() {
+    if (isStudentAuthInteractionActive()) return false;
     if (isExamActive) return false;
     if (isSubmitting) return false;
     if (typeof isGradingSubmission !== 'undefined' && isGradingSubmission) return false;
@@ -240,7 +259,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 };
 
                 // Kiểm tra cập nhật ngay lập tức
-                reg.update();
+                void Promise.resolve(reg.update()).catch(err => console.warn('SW update check failed', err));
 
                 if (reg.waiting) {
                     promptOrApplyUpdate(reg);
@@ -249,7 +268,6 @@ document.addEventListener('DOMContentLoaded', () => {
             .catch(err => console.log('SW Failed', err));
 
         // Tự động reload trang 1 LẦN DUY NHẤT khi Service Worker mới chiếm quyền điều khiển
-        let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
             if (refreshing) return;
             if (!isAppInSafeStateForUpdate()) {
@@ -262,17 +280,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Cơ chế dọn dẹp cache thủ công nếu VERSION thay đổi (phòng hờ SW kẹt)
-    const lastVersion = localStorage.getItem('damsan_app_version');
-    if (lastVersion && lastVersion !== VERSION) {
-        console.log('Phát hiện phiên bản mới:', VERSION, '. Đang dọn dẹp cache cũ...');
-        if ('caches' in window) {
-            caches.keys().then(names => {
-                for (let name of names) caches.delete(name);
-            });
-        }
-    }
-    localStorage.setItem('damsan_app_version', VERSION);
+    // The activated worker owns cache rotation. Never clear origin-wide caches from a page.
+    try { localStorage.setItem('damsan_app_version', VERSION); } catch (_) {}
 
     // 0.1. KHÓA CHUỘT PHẢI VÀ PHÍM NÓNG (CHỐNG SOI CODE)
     voHieuHoaCongCuDev();
@@ -288,6 +297,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const loginEnterHandler = (e) => {
         if (e.key !== 'Enter') return;
+        if (e.isComposing || e.keyCode === 229) return;
         e.preventDefault();
         const btn = document.getElementById('btn-login');
         if (btn && !btn.disabled) btn.click();
@@ -1450,6 +1460,7 @@ function showSection(sectionId) {
 }
 
 async function login() {
+    if (studentAuthBusy) return;
     // Một lần đăng nhập mới không được dùng proof của lần đăng nhập trước.
     pendingStudentPasswordProof = null;
     if (state.isOffline) return alert("Hệ thống phát hiện thiết bị đang không có mạng. Vui lòng kiểm tra lại kết nối Internet!");
@@ -1459,17 +1470,11 @@ async function login() {
     const matKhauRaw = document.getElementById('mat_khau').value.trim();
     const btn = document.getElementById('btn-login');
 
-    // LOGIC XU LY MAT KHAU: khong chap nhan hash luu cuc bo thay cho mat khau.
-    let hashedPass = "";
-    if (matKhauRaw) {
-        hashedPass = await hashPassword(matKhauRaw);
-    } else {
-        return alert("Vui lòng nhập đầy đủ thông tin định danh!");
-    }
-
+    if (!maTruong || !maHs || !matKhauRaw) return alert("Vui lòng nhập đầy đủ thông tin định danh!");
+    studentAuthBusy = true;
     btn.innerText = "⏳ ĐANG XÁC THỰC..."; btn.disabled = true;
-
     try {
+        const hashedPass = await hashPassword(matKhauRaw);
         const { data: loginData, error: loginErr } = await _supabase.rpc('rpc_login_hoc_sinh', {
             p_ma_truong: maTruong,
             p_ma_hs: maHs,
@@ -1511,12 +1516,14 @@ async function login() {
         void resumeSavedSubmission().then(recovered => {
             if (!recovered) timPhongThiTuDong();
         });
-    } catch (error) { alert(error.message); } finally {
+    } catch (error) { alert(studentAuthErrorMessage(error)); } finally {
+        studentAuthBusy = false;
         btn.innerText = "ĐĂNG NHẬP VÀO HỆ THỐNG"; btn.disabled = false;
     }
 }
 
 async function capNhatMatKhau() {
+    if (studentAuthBusy) return;
     const newPass = document.getElementById('new_password').value.trim();
     const confirmPass = document.getElementById('confirm_password').value.trim();
     const btn = document.getElementById('btn-change-pass');
@@ -1524,6 +1531,7 @@ async function capNhatMatKhau() {
     if (!newPass || newPass.length < 6) return alert("Mật khẩu mới phải có ít nhất 6 ký tự!");
     if (newPass !== confirmPass) return alert("Xác nhận mật khẩu không khớp!");
 
+    studentAuthBusy = true;
     btn.innerText = "⏳ ĐANG CẬP NHẬT..."; btn.disabled = true;
 
     try {
@@ -1589,8 +1597,9 @@ async function capNhatMatKhau() {
             if (!recovered) timPhongThiTuDong();
         });
     } catch (error) {
-        alert("Lỗi cập nhật mật khẩu: " + error.message);
+        alert("Lỗi cập nhật mật khẩu: " + studentAuthErrorMessage(error));
     } finally {
+        studentAuthBusy = false;
         btn.innerText = "CẬP NHẬT MẬT KHẨU"; btn.disabled = false;
     }
 }

@@ -1,4 +1,4 @@
-const VERSION = '20261028-targeted-reset-recovery-089';
+const VERSION = '20261209-ios-login-090';
 const CACHE_NAME = 'damsan-exam-v' + VERSION;
 
 // PWA-INSTALL-081A: all student runtime dependencies required before login
@@ -25,7 +25,7 @@ self.addEventListener('install', (event) => {
   // Service Worker mới sẽ chờ tin nhắn SKIP_WAITING từ hoc_sinh.js khi an toàn.
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(CORE_ASSETS);
+      await cache.addAll(CORE_ASSETS.map(url => new Request(url, { cache: 'reload' })));
       await Promise.allSettled(
         OPTIONAL_ASSETS.map((url) => cache.add(url))
       );
@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
       caches.keys().then((cacheNames) => {
         return Promise.all(
           cacheNames.map((cache) => {
-            if (cache !== CACHE_NAME) {
+            if (cache.startsWith('damsan-exam-v') && cache !== CACHE_NAME) {
               return caches.delete(cache);
             }
           })
@@ -63,35 +63,36 @@ self.addEventListener('message', (event) => {
 // 4. ChiÃ¡ÂºÂ¿n lÃ†Â°Ã¡Â»Â£c Network First (Ã†Â¯u tiÃƒÂªn mÃ¡ÂºÂ¡ng, mÃ¡ÂºÂ¥t mÃ¡ÂºÂ¡ng mÃ¡Â»â€ºi dÃƒÂ¹ng cache)
 // Ã„ÂÃ¡ÂºÂ·c biÃ¡Â»â€¡t: LuÃƒÂ´n fetch tÃ¡Â»Â« mÃ¡ÂºÂ¡ng trÃ†Â°Ã¡Â»â€ºc cho cÃƒÂ¡c file HTML/JS Ã„â€˜Ã¡Â»Æ’ Ã„â€˜Ã¡ÂºÂ£m bÃ¡ÂºÂ£o tÃƒÂ­nh mÃ¡Â»â€ºi nhÃ¡ÂºÂ¥t
 self.addEventListener('fetch', (event) => {
-  const requestUrl = new URL(event.request.url);
-  // Supabase REST, RPC, auth and Realtime HTTP endpoints are dynamic application
-  // data. Never satisfy or populate them through the PWA cache.
-  if (requestUrl.hostname.endsWith('.supabase.co')) {
-    event.respondWith(fetch(event.request, { cache: 'no-store' }));
-    return;
-  }
-
-  event.respondWith(
-    fetch(event.request, { cache: 'no-store' }) // ChÃ¡Â»â€˜ng cache trÃƒÂ¬nh duyÃ¡Â»â€¡t tÃ¡ÂºÂ§ng HTTP
-      .then((response) => {
-        // NÃ¡ÂºÂ¿u lÃ¡ÂºÂ¥y Ã„â€˜Ã†Â°Ã¡Â»Â£c tÃ¡Â»Â« mÃ¡ÂºÂ¡ng, cÃ¡ÂºÂ­p nhÃ¡ÂºÂ­t lÃ¡ÂºÂ¡i bÃ¡ÂºÂ£n mÃ¡Â»â€ºi vÃƒÂ o cache
-        if (event.request.method === 'GET') {
-          const resClone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, resClone);
-          });
-        }
-        return response;
-      })
-      .catch(async () => {
-        // Nếu mất mạng, ưu tiên exact cache. Với static asset cùng origin có
-        // query cache-bust (?v=...), cho phép dùng bản core tương ứng không query.
-        const exact = await caches.match(event.request);
+  const request = event.request;
+  const url = new URL(request.url);
+  // Let the browser send original API/auth/receipt requests directly.
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  const coreAsset = CORE_ASSETS.some(asset => new URL(asset, self.registration.scope).pathname === url.pathname);
+  if (!coreAsset) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME).catch(() => null);
+    try {
+      const response = await fetch(request, { cache: 'no-store' });
+      if (response.ok && cache) {
+        try { await cache.put(request, response.clone()); } catch (_) { /* Preserve successful network response. */ }
+      }
+      if (response.status < 500) return response;
+      const cached = cache && await cache.match(request).catch(() => null);
+      return cached || response;
+    } catch (_) {
+      if (cache) {
+        const exact = await cache.match(request).catch(() => null);
         if (exact) return exact;
-        if (requestUrl.origin === self.location.origin) {
-          return caches.match(event.request, { ignoreSearch: true });
+        // Only fall back to unversioned core for the matching release.
+        if (url.searchParams.get('v') === VERSION || !url.search) {
+          const core = await cache.match(request, { ignoreSearch: true }).catch(() => null);
+          if (core) return core;
         }
-        return undefined;
-      })
-  );
+      }
+      if (request.mode === 'navigate') {
+        return new Response('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mất kết nối</title><p>Không tải được ứng dụng. Kiểm tra kết nối mạng và mở lại ứng dụng. Không xóa dữ liệu ứng dụng.</p></html>', { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+      }
+      return new Response('Temporary network failure', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    }
+  })());
 });
