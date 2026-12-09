@@ -110,6 +110,7 @@ jobs:
         run: |
           node tests/android_pwa_installability_081_simulation.js
           node tests/student_runtime_local_deps_081a_simulation.js
+          node tests/ios_pwa_login_reliability_090.js
           python3 - <<'PY'
           import struct
           from pathlib import Path

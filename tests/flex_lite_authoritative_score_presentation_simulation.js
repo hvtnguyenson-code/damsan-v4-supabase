@@ -426,12 +426,12 @@ console.log('Test SCORE-UI-14: SHORT_ONLY puts full score into P3');
 }
 
 // -------------------------------------------------------------------------
-// SCORE-UI-15: Version cache invalidation matches 20260902-flex-lite-004 for teacher and 20261028-targeted-reset-recovery-089 for student
+// SCORE-UI-15: Version cache invalidation matches 20260902-flex-lite-004 for teacher and 20261209-ios-login-090 for student
 // -------------------------------------------------------------------------
 console.log('Test SCORE-UI-15: Version cache invalidation across all files');
 {
     const teacherVersion = '20261103-autoheight-multiroom-094';
-    const studentVersion = '20261028-targeted-reset-recovery-089';
+    const studentVersion = '20261209-ios-login-090';
     assert(gvHtmlSource.includes(`giaovien.js?v=${teacherVersion}`), 'SCORE-UI-15: giaovien.html must include giaovien.js?v=20261103-autoheight-multiroom-094');
     assert(hsHtmlSource.includes(`hoc_sinh.js?v=${studentVersion}`), 'SCORE-UI-15: hoc_sinh.html must include hoc_sinh.js?v=20261103-autoheight-multiroom-094');
     assert(hsJsSource.includes(`const VERSION = '${studentVersion}';`), 'SCORE-UI-15: hoc_sinh.js must define const VERSION = 20261103-autoheight-multiroom-094');

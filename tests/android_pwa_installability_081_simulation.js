@@ -5,7 +5,7 @@ const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
 const html = fs.readFileSync('hoc_sinh.html', 'utf8');
 const js = fs.readFileSync('hoc_sinh.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');
-const version = '20261028-targeted-reset-recovery-089';
+const version = '20261209-ios-login-090';
 
 console.log('=== ANDROID PWA INSTALLABILITY 081 ===');
 
@@ -39,7 +39,7 @@ const coreBlock = sw.slice(sw.indexOf('const CORE_ASSETS'), sw.indexOf('const OP
 assert(!/https?:\/\//.test(coreBlock), 'CORE_ASSETS must be same-origin only');
 assert(sw.includes('Promise.allSettled'));
 assert(sw.includes('OPTIONAL_ASSETS.map((url) => cache.add(url))'));
-assert(sw.includes('cache.addAll(CORE_ASSETS)'));
+assert(sw.includes("cache.addAll(CORE_ASSETS.map(url => new Request(url, { cache: 'reload' })))"));
 assert(sw.includes('{ ignoreSearch: true }'), 'versioned local static requests need offline cache fallback');
 
 // P081-04: Android no longer dead-ends when beforeinstallprompt is absent.

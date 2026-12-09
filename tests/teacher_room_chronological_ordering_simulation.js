@@ -1040,7 +1040,7 @@ async function runAllTests() {
     console.log('  -> PASSED');
   }
 
-  console.log('Test ORDER-39: Version invariants: teacher exact 20261103-autoheight-multiroom-094; student/SW exact 20261028-targeted-reset-recovery-089');
+  console.log('Test ORDER-39: Version invariants: teacher exact 20261103-autoheight-multiroom-094; student/SW exact 20261209-ios-login-090');
   {
     assert(gvHtmlSource.includes('giaovien.js?v=20261103-autoheight-multiroom-094'),
       'giaovien.html must include giaovien.js?v=20261103-autoheight-multiroom-094');
@@ -1062,12 +1062,12 @@ async function runAllTests() {
     assert(roomActTest.includes('20261103-autoheight-multiroom-094'), 'teacher_room_control must keep the exact teacher release marker');
 
     // Student / SW current exact version
-    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261028-targeted-reset-recovery-089'),
-      'hoc_sinh.html must be 20261028-targeted-reset-recovery-089');
-    assert(hsJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"),
-      'hoc_sinh.js must be 20261028-targeted-reset-recovery-089');
-    assert(swJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"),
-      'sw.js must be 20261028-targeted-reset-recovery-089');
+    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261209-ios-login-090'),
+      'hoc_sinh.html must be 20261209-ios-login-090');
+    assert(hsJsSource.includes("const VERSION = '20261209-ios-login-090';"),
+      'hoc_sinh.js must be 20261209-ios-login-090');
+    assert(swJsSource.includes("const VERSION = '20261209-ios-login-090';"),
+      'sw.js must be 20261209-ios-login-090');
     console.log('  -> PASSED');
   }
 

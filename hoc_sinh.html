@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Đam San Exam">
     <title>Phòng Thi Trực Tuyến - Hệ Thống Đam San V4</title>
-    <link rel="manifest" href="manifest.json?v=20261028-targeted-reset-recovery-089">
+    <link rel="manifest" href="manifest.json?v=20261209-ios-login-090">
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/exam-192.png">
     <link rel="apple-touch-icon" sizes="192x192" href="./icons/exam-192.png">
 
@@ -28,7 +28,7 @@
         .auth-title { color: #1a73e8; margin-top: 0; margin-bottom: 25px; font-size: 24px; text-transform: uppercase; letter-spacing: 1px; }
         .input-group { margin-bottom: 20px; text-align: left; }
         .input-group label { display: block; font-size: 13px; font-weight: 600; color: #5f6368; margin-bottom: 8px; }
-        .auth-container input { width: 100%; padding: 14px; border: 1px solid #dadce0; border-radius: 8px; font-size: 15px; outline: none; transition: 0.3s; }
+        .auth-container input { width: 100%; padding: 14px; border: 1px solid #dadce0; border-radius: 8px; font-size: 16px; outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
         .auth-container input:focus:not([readonly]) { border-color: #1a73e8; box-shadow: 0 0 0 3px rgba(26,115,232,0.2); }
         .btn-primary { width: 100%; padding: 14px; background: #1a73e8; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.3s; margin-top: 10px; }
         .btn-primary:hover { background: #1557b0; }
@@ -299,11 +299,11 @@
             
             <div class="input-group">
                 <label>Mật khẩu mới</label>
-                <input type="password" id="new_password" placeholder="Nhập mật khẩu mới">
+                <input type="password" id="new_password" placeholder="Nhập mật khẩu mới" autocomplete="new-password">
             </div>
             <div class="input-group">
                 <label>Xác nhận mật khẩu mới</label>
-                <input type="password" id="confirm_password" placeholder="Nhập lại mật khẩu mới">
+                <input type="password" id="confirm_password" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password">
             </div>
             <button onclick="capNhatMatKhau()" class="btn-primary" id="btn-change-pass">CẬP NHẬT MẬT KHẨU</button>
         </div>
@@ -320,11 +320,11 @@
             </div>
             <div class="input-group">
                 <label>Số báo danh (Mã HS)</label>
-                <input type="text" id="ma_hs" placeholder="VD: HS01" autocomplete="off" oninput="this.value = this.value.toUpperCase()">
+                <input type="text" id="ma_hs" placeholder="VD: HS01" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
             </div>
             <div class="input-group">
                 <label>Mật khẩu</label>
-                <input type="password" id="mat_khau" placeholder="Nhập mật khẩu của bạn">
+                <input type="password" id="mat_khau" placeholder="Nhập mật khẩu của bạn" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false">
             </div>
             
             <!-- DANH SÁCH TÀI KHOẢN ĐÃ LƯU -->
@@ -425,6 +425,6 @@
         <button class="btn-warning" onclick="closeCheatWarning()">TÔI ĐÃ HIỂU VÀ SẼ KHÔNG TÁI PHẠM</button>
     </div>
 
-    <script src="hoc_sinh.js?v=20261028-targeted-reset-recovery-089"></script>
+    <script src="hoc_sinh.js?v=20261209-ios-login-090"></script>
 </body>
 </html>

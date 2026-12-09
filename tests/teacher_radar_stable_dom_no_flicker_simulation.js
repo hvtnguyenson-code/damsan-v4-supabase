@@ -1282,11 +1282,11 @@ async function runAllTests() {
     console.log('  -> PASSED');
   }
 
-  console.log('Test STABLE-40: Student HTML/JS and Service Worker are exact 20261028-targeted-reset-recovery-089');
+  console.log('Test STABLE-40: Student HTML/JS and Service Worker are exact 20261209-ios-login-090');
   {
-    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261028-targeted-reset-recovery-089'));
-    assert(hsJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"));
-    assert(swJsSource.includes("const VERSION = '20261028-targeted-reset-recovery-089';"));
+    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261209-ios-login-090'));
+    assert(hsJsSource.includes("const VERSION = '20261209-ios-login-090';"));
+    assert(swJsSource.includes("const VERSION = '20261209-ios-login-090';"));
     console.log('  -> PASSED');
   }
 
