@@ -1852,11 +1852,11 @@ function renderDashboardTable() {
         if (isFatalP2) {
             // Trường hợp 1: Vi phạm nghiêm trọng Phần II (Ép thu bài ngay lập tức)
             violationColor = "#d93025"; // Đỏ đậm
-            flagHtml = '<span title="VI PHẠM NGHIÊM TRỌNG (PHẦN II) - HỆ THỐNG ĐÃ ÉP THU BÀI" style="color:#d93025; cursor:help; font-size:18px; margin-left:5px;">🚩</span>';
+            flagHtml = '<span title="VI PHẠM NGHIÊM TRỌNG (PHẦN II) - HỆ THỐNG GHI NHẬN ĐÌNH CHỈ; KIỂM TRA TRẠNG THÁI NỘP BÀI" style="color:#d93025; cursor:help; font-size:18px; margin-left:5px;">🚩</span>';
         } else if (hs.ViPham >= 3) {
             // Trường hợp 2: Vi phạm đủ 3 lần (Ép thu bài do quá số lần)
             violationColor = "#f39c12"; // Màu cam
-            flagHtml = '<span title="VI PHẠM ĐỦ 3 LẦN - HỆ THỐNG ĐÃ ÉP THU BÀI" style="color:#f39c12; cursor:help; font-size:18px; margin-left:5px;">🚩</span>';
+            flagHtml = '<span title="VI PHẠM ĐỦ 3 LẦN - HỆ THỐNG GHI NHẬN ĐÌNH CHỈ; KIỂM TRA TRẠNG THÁI NỘP BÀI" style="color:#f39c12; cursor:help; font-size:18px; margin-left:5px;">🚩</span>';
         }
 
         let displayViPham = hs.ViPham >= 88 ? "X" : hs.ViPham;
@@ -5030,6 +5030,15 @@ async function fetchDashboard(isAuto = false) {
             ViPham: r.so_lan_vi_pham || 0  // ĐÃ BỔ SUNG NHẬN DỮ LIỆU VI PHẠM
         }));
 
+        const byStudent = new Map(kqList.map((row,i)=>[String(row.hs_id),duLieuBangDiem[i]]));
+        for (const item of (Array.isArray(resKQ.violations) ? resKQ.violations : [])) {
+            const count = Number(item?.so_lan_vi_pham);
+            if (!item?.hs_id || ![1,2,3,88].includes(count)) continue;
+            const row = byStudent.get(String(item.hs_id));
+            if (row) { row.ViPham = Math.max(Number(row.ViPham)||0,count); continue; }
+            const pending = { MaHS:item.ma_hs,HoTen:item.ho_ten,Lop:item.lop,MaDe:"-",Diem:"-",ChiTiet:null,ThoiGian:null,ViPham:count };
+            duLieuBangDiem.push(pending); byStudent.set(String(item.hs_id),pending);
+        }
         renderDashboardSubTabs();
         renderDashboardTable();
         void window.DamSanOmrRoomEvidence?.refreshForRoom?.(currentRoom,{force:!isAuto});

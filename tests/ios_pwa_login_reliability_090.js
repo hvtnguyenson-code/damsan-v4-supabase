@@ -16,7 +16,7 @@ const source=fs.readFileSync('sw.js','utf8'),client=fs.readFileSync('hoc_sinh.js
  assert.strictEqual(stored,1);
  cacheFails=true;assert.strictEqual(await (await request('https://example.test/app/hoc_sinh.js')).text(),'fresh');
  mode='offline';
- assert.strictEqual(await (await request('https://example.test/app/hoc_sinh.js?v=20261209-ios-login-090')).text(),'cached core');
+ assert.strictEqual(await (await request('https://example.test/app/hoc_sinh.js?v=20261209-exam-runtime-091')).text(),'cached core');
  assert.strictEqual((await request('https://example.test/app/hoc_sinh.js?v=older')).status,503);
  cache.match=async()=>undefined;
  assert.strictEqual((await request('https://example.test/app/hoc_sinh.html','GET',true)).status,503);

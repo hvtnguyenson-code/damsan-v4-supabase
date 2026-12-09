@@ -431,3 +431,38 @@ jobs:
           else
             git -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol diff --check HEAD^...HEAD -- . ':(exclude)vendor/student/**'
           fi
+
+  postgres_091:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: fixture_admin
+          POSTGRES_PASSWORD: fixture-only-not-a-secret
+          POSTGRES_DB: exam_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture_admin -d exam_fixture"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: fixture_admin
+      PGPASSWORD: fixture-only-not-a-secret
+      PGDATABASE: exam_fixture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Isolated PostgreSQL 17.6 schema and RPC tests
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_090_upgrade_baseline.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_090_upgrade_seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f docs/sql/exam_runtime_091_candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_upgrade_assertions.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_assertions.sql
+      - name: Concurrent targeted reset rejects an old pending receive
+        run: bash tests/exam_runtime_091_race.sh

@@ -1,4 +1,4 @@
-const VERSION = '20261209-ios-login-090';
+const VERSION = '20261209-exam-runtime-091';
 const CACHE_NAME = 'damsan-exam-v' + VERSION;
 
 // PWA-INSTALL-081A: all student runtime dependencies required before login
