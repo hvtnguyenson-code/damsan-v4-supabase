@@ -217,6 +217,7 @@ const testHocSinhCode = clientSource + `
   getPendingProof: () => pendingStudentPasswordProof,
   persistFinalSnapshotVerified,
   finalizeSubmissionOnce,
+  archiveBeforeRuntimeReset,
   callRpcWithTimeout,
   scheduleDelayedSubmissionRetry,
   clearSubmissionRetryTimer,
@@ -1418,7 +1419,7 @@ assert(client.includes('dungPostReceiptLifecycleWatcher()'));
 const clientVersion = client.match(/const VERSION = '([^']+)'/)[1];
 const serviceWorkerVersion = serviceWorker.match(/const VERSION = '([^']+)'/)[1];
 assert.strictEqual(clientVersion, serviceWorkerVersion); // R19
-assert.strictEqual(clientVersion, '20261209-ios-login-090');
+assert.strictEqual(clientVersion, '20261209-exam-runtime-091');
 const migration01 = fs.readFileSync('supabase/migrations/20260828000001_submission_safety_p0.sql', 'utf8').replace(/\r\n/g, '\n');
 assert(!migration01.includes('v_legacy := public.nop_bai_va_cham_diem'));
 assert(migration01.includes('rpc_reset_room_results') && migration01.includes('rpc_grade_pending_room'));
@@ -2248,7 +2249,7 @@ assert(hsJs008b.includes("snapshot.truong_id === state.truong_id"), "R145: match
 recordR('R145');
 
 // R146: VERSION synchronized across hoc_sinh.js, sw.js, hoc_sinh.html script query
-const expectedVersion = '20261209-ios-login-090';
+const expectedVersion = '20261209-exam-runtime-091';
 assert(hsJs008b.includes(`const VERSION = '${expectedVersion}';`), "R146: hoc_sinh.js has updated VERSION");
 assert(swJs008b.includes(`const VERSION = '${expectedVersion}';`), "R146: sw.js has updated VERSION");
 assert(hsHtml008b.includes(`hoc_sinh.js?v=${expectedVersion}`), "R146: hoc_sinh.html has updated script query version");
@@ -3598,6 +3599,41 @@ assert.strictEqual(r201.clearCurrent, false, 'R201: late old-attempt response mu
 assert.strictEqual(r201.resetUi, false, 'R201: late old-attempt response must not kick user out of new attempt');
 assert(clientSource.includes('clientAlreadyMovedToNewGeneration'), 'R201: runtime contains late-response generation guard');
 recordR('R201');
+
+
+// EXAM-RUNTIME-091: urgent detention does not wait for class-wide jitter.
+// Actual client functions in the existing isolated VM.
+const urgent091 = createStudentEnvironment();
+urgent091.api.setState({ hs_id:'hs-091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091' });
+urgent091.api.setIsExamActive(true);
+let urgentCalls091=0;
+urgent091.mockSupabase.rpc=async(name,params)=>{
+ if(name==='rpc_hoc_sinh_receive_submission'){
+   urgentCalls091++;
+   const saved=JSON.parse(urgent091.localStore.get('final_damsan_room-091_hs-091'));
+   assert.strictEqual(saved.attempt_id,params.p_attempt_id);
+ }
+ return {data:null,error:null};
+};
+assert.strictEqual(urgent091.api.finalizeSubmissionOnce(true,true),true);
+assert.strictEqual(urgentCalls091,1);
+assert.strictEqual(urgent091.api.autoSubmitInitialSendTimer(),null);
+assert.strictEqual(JSON.parse(urgent091.localStore.get('final_damsan_room-091_hs-091')).auto_submit,true);
+const offline091=createStudentEnvironment();
+offline091.api.setState({hs_id:'hs-off091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091',isOffline:true});
+offline091.api.setIsExamActive(true);
+assert.strictEqual(offline091.api.finalizeSubmissionOnce(true,true),true);
+assert.strictEqual(JSON.parse(offline091.localStore.get('final_damsan_room-091_hs-off091')).state,'FINAL_PENDING');
+assert.strictEqual(offline091.api.autoSubmitInitialSendTimer(),null);
+const conflicting091=createStudentEnvironment();
+conflicting091.api.setState({hs_id:'hs-conf091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091'});
+conflicting091.api.setIsExamActive(true);
+conflicting091.mockSupabase.rpc=async name=>name==='rpc_hoc_sinh_receive_submission'?{data:{status:'received',attempt_id:'different-attempt',submission_id:'different-sub',received_at:'2026-12-09T00:00:00Z'},error:null}:{data:null,error:null};
+assert.strictEqual(conflicting091.api.finalizeSubmissionOnce(true),true);
+await conflicting091.api.receiveFinalSubmission();
+assert.strictEqual(JSON.parse(conflicting091.localStore.get('final_damsan_room-091_hs-conf091')).state,'FINAL_PENDING');
+assert.strictEqual(conflicting091.localStore.has('receipt_damsan_room-091_hs-conf091'),false);
+console.log('EXAM_RUNTIME_RELIABILITY_091_PASS');
 
 for (let i = 25; i <= 201; i++) {
   assert(rCoverage['R' + i], "missing coverage for R" + i);

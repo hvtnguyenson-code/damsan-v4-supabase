@@ -2,7 +2,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
 
-const VERSION = '20261209-ios-login-090';
+const VERSION = '20261209-exam-runtime-091';
 const html = fs.readFileSync('hoc_sinh.html', 'utf8');
 const js = fs.readFileSync('hoc_sinh.js', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');

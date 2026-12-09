@@ -1276,16 +1276,16 @@ async function runAllTests() {
     console.log('  -> PASSED');
   }
 
-  console.log('Test ROOM-ACT-60: Student HTML/JS exact version is 20261209-ios-login-090');
+  console.log('Test ROOM-ACT-60: Student HTML/JS exact version is 20261209-exam-runtime-091');
   {
-    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261209-ios-login-090'));
-    assert(hsJsSource.includes("const VERSION = '20261209-ios-login-090';"));
+    assert(hsHtmlSource.includes('hoc_sinh.js?v=20261209-exam-runtime-091'));
+    assert(hsJsSource.includes("const VERSION = '20261209-exam-runtime-091';"));
     console.log('  -> PASSED');
   }
 
-  console.log('Test ROOM-ACT-61: sw.js exact version is 20261209-ios-login-090');
+  console.log('Test ROOM-ACT-61: sw.js exact version is 20261209-exam-runtime-091');
   {
-    assert(swJsSource.includes("const VERSION = '20261209-ios-login-090';"));
+    assert(swJsSource.includes("const VERSION = '20261209-exam-runtime-091';"));
     console.log('  -> PASSED');
   }
 
