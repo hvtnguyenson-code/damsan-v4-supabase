@@ -41,6 +41,8 @@ begin
  result:=public.rpc_hoc_sinh_room_info('fixture-student-a','FIXTURE');
  if (result->'room'->>'student_reset_version')::bigint<>1 or (result->'room'->>'server_now_ms')::bigint<=0 or result->'room'->>'violation_protocol'<>'91' then raise exception 'protocol or server time'; end if;
  if public.rpc_hoc_sinh_receive_submission_091('fixture-student-a',att2,r,'101','[{"chon":"B"}]',now(),1000,1,1)->>'status'<>'received' then raise exception 'new generation'; end if;
+ if public.rpc_hoc_sinh_receive_submission_091('fixture-student-a',att,r,'101','[{"chon":"A"}]',now(),1000,1,88)->>'code'<>'submission_conflict' then raise exception 'second-device receipt'; end if;
+ if (select violation_count from public.exam_attempt_violations_091 where hs_id=a and reset_version=1)<>1 then raise exception 'conflicting receipt mutated violation count'; end if;
 end $$;
 set role anon;
 do $$ begin

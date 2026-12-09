@@ -159,11 +159,14 @@ create or replace function public.rpc_hoc_sinh_receive_submission_091(
 declare v_result jsonb;
 begin
  if p_so_lan is null or p_so_lan not in (0,1,2,3,88) then return jsonb_build_object('status','error','code','invalid_violation'); end if;
- if p_so_lan>0 then
-   v_result:=public.rpc_hoc_sinh_record_violation_091(p_student_token,p_phong_id,p_room_opened_at,p_student_reset_version,p_so_lan);
-   if v_result->>'status'<>'success' then return v_result; end if;
+ v_result:=public.rpc_hoc_sinh_receive_submission(p_student_token,p_attempt_id,p_phong_id,p_ma_de,p_raw_answers,p_client_submitted_at,p_room_opened_at,p_student_reset_version);
+ if v_result->>'status'='received' and p_so_lan>0 then
+   -- Only the canonical matching receipt may carry violation metadata. Any unexpected failure rolls back this transaction.
+   if public.rpc_hoc_sinh_record_violation_091(p_student_token,p_phong_id,p_room_opened_at,p_student_reset_version,p_so_lan)->>'status' is distinct from 'success' then
+     raise exception 'Could not persist violation metadata for receipt';
+   end if;
  end if;
- return public.rpc_hoc_sinh_receive_submission(p_student_token,p_attempt_id,p_phong_id,p_ma_de,p_raw_answers,p_client_submitted_at,p_room_opened_at,p_student_reset_version);
+ return v_result;
 end;
 $$;
 revoke all on function public.rpc_hoc_sinh_receive_submission_091(text,uuid,uuid,text,jsonb,timestamptz,bigint,bigint,integer) from public,anon,authenticated;

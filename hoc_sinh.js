@@ -2257,8 +2257,7 @@ function startTimer(thoiGianPhut, thoiGianMo) {
         if (diff <= 0) {
             clearInterval(examTimer); document.getElementById('display-timer').innerText = "00:00";
             if (isExamActive) {
-                alert("⏳ ĐÃ HẾT THỜI GIAN LÀM BÀI! Hệ thống tự động thu bài.");
-                // Chốt snapshot ngay cả khi offline; online handler retry đúng snapshot đó.
+                // Persist before any user interaction; the locked submit button communicates the state.
                 gradeAndSubmit(true);
             }
         } else {
@@ -3207,7 +3206,7 @@ async function receiveFinalSubmission() {
         // A new attempt may have been finalized while this operation owned the send flag.
         if (!isAttemptContextCurrent(receiveContext) || !isCurrentFinalAttempt(snapshot)) {
             const pending = getFinalSnapshot();
-            if (pending?.state === SUBMISSION_STATE.FINAL_PENDING && !pending.recovery_archive_failed
+            if (pending?.state === SUBMISSION_STATE.FINAL_PENDING && finalAttemptKey(pending) !== finalAttemptKey(snapshot) && getStudentToken() && !pending.recovery_archive_failed
                 && !isReceiptConflict(pending) && !studentSessionInvalidated) scheduleDelayedSubmissionRetry();
         }
         }
@@ -3238,7 +3237,7 @@ async function requestGrading(submissionId) {
         }
         if (error || !data || data.status !== 'graded') throw error || new Error(data?.message || 'Grading pending');
         const snapshot = getFinalSnapshot();
-        if (snapshot) {
+        if (gradingSnapshot && snapshot && isCurrentFinalAttempt(gradingSnapshot)) {
             snapshot.state = SUBMISSION_STATE.GRADED;
             localStorage.setItem(submissionKeys().final, JSON.stringify(snapshot));
             if (typeof clearSubmissionRetryTimer === 'function') clearSubmissionRetryTimer();
@@ -3260,6 +3259,7 @@ async function checkTeacherCommand(isAuto = false) {
     // [Fix C] Guard tránh race condition: nếu đã có lần gọi đang chạy, bỏ qua lần sau
     if (isCheckingCommand) { console.log('[checkCmd] skipped — đang xử lý lần trước, isAuto=', isAuto); return; }
     isCheckingCommand = true;
+    const commandContext = captureAttemptContext();
 
     try {
         const token = getStudentToken();
@@ -3274,6 +3274,7 @@ async function checkTeacherCommand(isAuto = false) {
             p_phong_id: state.phong_id
         });
 
+        if (!isAttemptContextCurrent(commandContext)) { recordRuntimeDiagnostic("stale_response"); return; }
         if (statusError) {
             console.warn('[checkCmd] Transport/RPC error — keeping recovery evidence:', statusError.message);
             if (!isAuto) alert('Lỗi kết nối máy chủ khi kiểm tra trạng thái. Vui lòng thử lại sau.');
@@ -3307,6 +3308,7 @@ async function checkTeacherCommand(isAuto = false) {
             const _snapshot = getFinalSnapshot();
             if (_snapshot?.attempt_id) {
                 const reconciled = await reconcileSavedSubmission(_snapshot);
+                if (!isAttemptContextCurrent(commandContext) || (reconciled && !isCurrentFinalAttempt(reconciled))) return;
                 if (reconciled !== null) {
                     if (reconciled.recovery_archive_failed) {
                         if (!recoveryArchiveFailureNoticeShown) {
@@ -3317,6 +3319,7 @@ async function checkTeacherCommand(isAuto = false) {
                     return;
                 }
             }
+            invalidateSubmissionOperations();
             clearActiveSubmissionKeys();
             state.phong_id = null; state.room_opened_at = null; state.ma_de = '';
             state.cau_hoi = []; state.user_result = null; cheatCount = 0;

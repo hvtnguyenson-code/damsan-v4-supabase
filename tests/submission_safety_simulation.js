@@ -3647,6 +3647,7 @@ assert.strictEqual(JSON.parse(archived091.localStore.get(archivedKey091)).recove
 const stale091=createStudentEnvironment();
 stale091.api.setState({hs_id:'hs-stale091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091'});
 stale091.api.setIsExamActive(true);
+stale091.sandbox.setTimeout=()=>123;
 assert.strictEqual(stale091.api.finalizeSubmissionOnce(true),true);
 let finish091;
 stale091.mockSupabase.rpc=async name=>name==='rpc_hoc_sinh_receive_submission'?new Promise(resolve=>{finish091=resolve;}):{data:null,error:null};
@@ -3660,6 +3661,48 @@ finish091({data:{status:'received',submission_id:'old-receipt',attempt_id:old091
 await pending091;
 assert.strictEqual(JSON.parse(stale091.localStore.get(staleKey091)).attempt_id,'new-091');
 assert.strictEqual(stale091.localStore.has('receipt_damsan_room-091_hs-stale091'),false);
+
+const gradeLate091=createStudentEnvironment();
+gradeLate091.api.setState({hs_id:'hs-gl091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,student_reset_version:0});
+const gkey091='final_damsan_room-091_hs-gl091';
+const gOld091={hs_id:'hs-gl091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,student_reset_version:0,attempt_id:'grade-old',state:'SERVER_RECEIVED',raw_answers:[]};
+gradeLate091.localStore.set(gkey091,JSON.stringify(gOld091));
+let finishGrade091;
+gradeLate091.mockSupabase.rpc=async()=>new Promise(resolve=>{finishGrade091=resolve;});
+const gp091=gradeLate091.sandbox.requestGrading('sub-old');
+gradeLate091.api.setState({student_reset_version:1});
+gradeLate091.localStore.set(gkey091,JSON.stringify({...gOld091,attempt_id:'grade-new',student_reset_version:1,state:'FINAL_PENDING',raw_answers:[{chon:'B'}]}));
+finishGrade091({data:{status:'graded',submission_id:'sub-old'},error:null});
+await gp091;
+assert.strictEqual(JSON.parse(gradeLate091.localStore.get(gkey091)).state,'FINAL_PENDING');
+assert.strictEqual(JSON.parse(gradeLate091.localStore.get(gkey091)).raw_answers[0].chon,'B');
+const reconcileLate091=createStudentEnvironment();
+reconcileLate091.api.setState({hs_id:'hs-rl091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,student_reset_version:0});
+const rkey091='final_damsan_room-091_hs-rl091';
+const rOld091={...gOld091,hs_id:'hs-rl091',attempt_id:'reconcile-old',state:'FINAL_PENDING'};
+reconcileLate091.localStore.set(rkey091,JSON.stringify(rOld091));
+let finishRec091;
+reconcileLate091.mockSupabase.rpc=async()=>new Promise(resolve=>{finishRec091=resolve;});
+const rp091=reconcileLate091.api.reconcileSavedSubmission(rOld091);
+reconcileLate091.api.setState({student_reset_version:1});
+reconcileLate091.localStore.set(rkey091,JSON.stringify({...rOld091,attempt_id:'reconcile-new',student_reset_version:1,raw_answers:[{chon:'C'}]}));
+finishRec091({data:{status:'missing',reset_confirmed:true,room_exists:true},error:null});
+await rp091;
+assert.strictEqual(JSON.parse(reconcileLate091.localStore.get(rkey091)).attempt_id,'reconcile-new');
+assert.strictEqual(JSON.parse(reconcileLate091.localStore.get(rkey091)).raw_answers[0].chon,'C');
+const protocol091=createStudentEnvironment();
+protocol091.api.setState({hs_id:'hs-pro091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,student_reset_version:1,ma_de:'101'});
+protocol091.api.setSupportsViolation091(true);
+protocol091.sandbox.setTimeout=()=>123;
+protocol091.api.setIsExamActive(true);
+protocol091.api.finalizeSubmissionOnce(true);
+const pk091='final_damsan_room-091_hs-pro091';
+protocol091.localStore.set(pk091,JSON.stringify({...JSON.parse(protocol091.localStore.get(pk091)),violation_count:88,violation_protocol:91}));
+let called091=null;
+protocol091.mockSupabase.rpc=async(name,params)=>{if(name==='rpc_hoc_sinh_receive_submission_091')called091=params;return {data:null,error:null};};
+await protocol091.api.receiveFinalSubmission();
+assert(called091 && called091.p_so_lan===88 && called091.p_student_reset_version===1 && !('p_hs_id' in called091),"new receipt protocol carries persisted violation metadata");
+
 console.log('EXAM_RUNTIME_RELIABILITY_091_PASS');
 
 for (let i = 25; i <= 201; i++) {
