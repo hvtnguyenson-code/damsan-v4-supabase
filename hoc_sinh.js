@@ -92,6 +92,8 @@ let realtimeChannel = null;
 let activeRoomSyncPollTimer = null;
 let activeRoomSyncInFlight = false;
 let activeReceiveOperation = null;
+let activeGradingOperation = null;
+let receiptConflictKey = null;
 let supportsViolation091 = false;
 let realtimeResultChannel = null;   // [Fix 1B] Channel riêng cho màn kết quả sau khi nộp bài
 let realtimeResultCleanupTimer = null; // Timer tự dọn channel sau 30 phút
@@ -202,6 +204,20 @@ function isAttemptContextCurrent(c) {
     return c.hs_id === state.hs_id && c.truong_id === state.truong_id && c.phong_id === state.phong_id
         && String(c.room_opened_at) === String(state.room_opened_at)
         && c.reset_version === Number(state.student_reset_version || 0) && c.token === getStudentToken();
+}
+function invalidateSubmissionOperations() {
+    activeReceiveOperation = null;
+    activeGradingOperation = null;
+    isSubmitting = false;
+    isGradingSubmission = false;
+    clearSubmissionRetryTimer();
+    clearAutoSubmitInitialSendTimer();
+}
+function finalAttemptKey(snapshot) {
+    return snapshot ? JSON.stringify([snapshot.hs_id,snapshot.phong_id,snapshot.room_opened_at,Number(snapshot.student_reset_version || 0),snapshot.attempt_id]) : null;
+}
+function isReceiptConflict(snapshot) {
+    return Boolean(snapshot && (snapshot.receipt_conflict || receiptConflictKey === finalAttemptKey(snapshot)));
 }
 function normalizedViolationCount(value) {
     const n = Number(value);
@@ -1810,8 +1826,7 @@ async function joinRoom(maPhongAuto = null) {
                 clearAutoSubmitInitialSendTimer();
                 clearActiveSubmissionKeys();
                 localStorage.removeItem('fatal_violation_' + state.ma_hs + '_' + state.phong_id);
-                activeReceiveOperation = null;
-                isSubmitting = false;
+                invalidateSubmissionOperations();
             }
         }
 
@@ -1861,7 +1876,7 @@ async function joinRoom(maPhongAuto = null) {
         if (finalSnapshot && finalSnapshot.state !== SUBMISSION_STATE.FINAL_PENDING) {
             const recoveryContext = captureAttemptContext();
             finalSnapshot = await reconcileSavedSubmission(finalSnapshot);
-            if (!isAttemptContextCurrent(recoveryContext)) return;
+            if (!isAttemptContextCurrent(recoveryContext) || (finalSnapshot && !isCurrentFinalAttempt(finalSnapshot))) return;
         }
         if (phongData.trang_thai !== 'MO_PHONG' && !finalSnapshot) throw new Error("Phòng thi hiện đang bị khóa!");
 
@@ -1974,6 +1989,8 @@ async function syncActiveRoomRuntime(reason = 'poll') {
         }
         if (data.status === 'missing' && data.room_exists === false) {
             if (!archiveBeforeRuntimeReset('room_deleted_runtime')) return;
+            invalidateSubmissionOperations();
+            tatAntiCheat();
             clearActiveSubmissionKeys();
             state.phong_id = null; state.room_opened_at = null; state.student_reset_version = 0;
             state.ma_de = ''; state.cau_hoi = []; state.user_result = null; cheatCount = 0;
@@ -1990,6 +2007,7 @@ async function syncActiveRoomRuntime(reason = 'poll') {
         const studentGenerationChanged = Number(state.student_reset_version || 0) !== Number(room.student_reset_version || 0);
         if (roomGenerationChanged || studentGenerationChanged) {
             if (!archiveBeforeRuntimeReset(studentGenerationChanged ? 'student_targeted_reset' : 'room_attempt_changed')) return;
+            invalidateSubmissionOperations();
             clearActiveSubmissionKeys();
             localStorage.removeItem('fatal_violation_' + state.ma_hs + '_' + state.phong_id);
             state.room_opened_at = room.thoi_gian_mo;
@@ -2581,6 +2599,7 @@ function archiveFinalSnapshot(snapshot, reason) {
         const key = `recovery_damsan_${snapshot.phong_id}_${snapshot.hs_id}_${snapshot.attempt_id}`;
         const evidence = JSON.parse(JSON.stringify(snapshot));
         delete evidence.recovery_archive_failed;
+        delete evidence.receipt_conflict;
         const matches = archive => archive
             && archive.attempt_id === evidence.attempt_id
             && archive.room_opened_at === evidence.room_opened_at
@@ -2632,6 +2651,7 @@ async function reconcileSavedSubmission(snapshot) {
                 try { localStorage.setItem(submissionKeys().final, JSON.stringify(snapshot)); } catch (_) {}
                 return snapshot;
             }
+            invalidateSubmissionOperations();
             clearActiveSubmissionKeys();
             return null;
         }
@@ -2679,8 +2699,9 @@ async function resumeSavedSubmission() {
     if (state.isOffline) { return true; }
     const resumeContext = captureAttemptContext();
     snapshot = await reconcileSavedSubmission(snapshot);
-    if (!isAttemptContextCurrent(resumeContext)) return true;
+    if (!isAttemptContextCurrent(resumeContext) || (snapshot && !isCurrentFinalAttempt(snapshot))) return true;
     if (!snapshot) return false;
+    if (isReceiptConflict(snapshot)) { reportDifferentAttemptReceipt(); return true; }
     if (snapshot.recovery_archive_failed === true) {
         if (!recoveryArchiveFailureNoticeShown) {
             recoveryArchiveFailureNoticeShown = true;
@@ -2841,6 +2862,8 @@ function finalizeSubmissionOnce(autoSubmit = false, urgent = false) {
         submissionRetryCount = 0;
     }
 
+    if (isReceiptConflict(snapshot)) { lockExamForFinalSubmission('Bài cũ đang được giữ an toàn. Báo giáo viên.'); reportDifferentAttemptReceipt(); return true; }
+    if (snapshot.recovery_archive_failed) return false;
     if (urgent) recordRuntimeDiagnostic('urgent_submit');
     lockExamForFinalSubmission(state.isOffline ? '⏳ ĐÃ CHỐT BÀI — ĐANG CHỜ MẠNG...' : '⏳ ĐANG GỬI BÀI ĐÃ CHỐT...');
     if (!state.isOffline) {
@@ -2999,17 +3022,23 @@ function isCurrentFinalAttempt(snapshot) {
 }
 
 function reportDifferentAttemptReceipt() {
-    recordRuntimeDiagnostic('receipt_conflict');
+    const snapshot = getFinalSnapshot();
+    const alreadyReported = isReceiptConflict(snapshot);
+    if (snapshot) {
+        receiptConflictKey = finalAttemptKey(snapshot);
+        try { localStorage.setItem(submissionKeys().final, JSON.stringify({ ...snapshot, receipt_conflict: true })); } catch (_) {}
+    }
+    if (!alreadyReported) recordRuntimeDiagnostic('receipt_conflict');
     const msg = 'Máy chủ đã nhận một lượt nộp khác. Bài trên thiết bị này vẫn được giữ nguyên; hãy báo giáo viên để đối soát, không reset hoặc xóa dữ liệu.';
     const retryMsg = document.getElementById('retry-status-msg');
     if (retryMsg) { retryMsg.style.display = ''; retryMsg.innerText = msg; }
-    alert(msg);
+    if (!alreadyReported) alert(msg);
 }
 
 async function receiveFinalSubmission() {
     clearAutoSubmitInitialSendTimer();
     const snapshot = getFinalSnapshot();
-    if (!snapshot || snapshot.recovery_archive_failed || isSubmitting || state.isOffline) return;
+    if (!snapshot || snapshot.recovery_archive_failed || isReceiptConflict(snapshot) || isSubmitting || state.isOffline) return;
     if (snapshot.state === SUBMISSION_STATE.GRADED) return;
     const existingReceipt = getSubmissionReceipt();
     if (snapshot.state === SUBMISSION_STATE.SERVER_RECEIVED && existingReceipt?.submission_id) {
@@ -3118,6 +3147,7 @@ async function receiveFinalSubmission() {
 
             const currentSnapshot = getFinalSnapshot();
             if (!currentSnapshot || currentSnapshot.attempt_id === snapshot.attempt_id) {
+                invalidateSubmissionOperations();
                 clearActiveSubmissionKeys();
             }
 
@@ -3174,6 +3204,12 @@ async function receiveFinalSubmission() {
                 scheduleDelayedSubmissionRetry();
             }
         }
+        // A new attempt may have been finalized while this operation owned the send flag.
+        if (!isAttemptContextCurrent(receiveContext) || !isCurrentFinalAttempt(snapshot)) {
+            const pending = getFinalSnapshot();
+            if (pending?.state === SUBMISSION_STATE.FINAL_PENDING && !pending.recovery_archive_failed
+                && !isReceiptConflict(pending) && !studentSessionInvalidated) scheduleDelayedSubmissionRetry();
+        }
         }
     }
 }
@@ -3181,8 +3217,11 @@ async function receiveFinalSubmission() {
 async function requestGrading(submissionId) {
     if (studentSessionInvalidated || isGradingSubmission || state.isOffline) return;
     isGradingSubmission = true;
+    const gradingOperation = {};
+    activeGradingOperation = gradingOperation;
     const gradingContext = captureAttemptContext();
     const gradingSnapshot = getFinalSnapshot();
+    const gradingReceipt = getSubmissionReceipt();
     const gradingCount = normalizedViolationCount(gradingSnapshot?.violation_count ?? cheatCount);
     try {
         const token = getStudentToken();
@@ -3190,8 +3229,11 @@ async function requestGrading(submissionId) {
         let data = null; let error = null;
         for (let attempt = 1; attempt <= 3; attempt++) {
             ({ data, error } = await _supabase.rpc('rpc_hoc_sinh_grade_submission', { p_student_token: token, p_submission_id: submissionId }));
-            if (!isAttemptContextCurrent(gradingContext) || (gradingSnapshot && !isCurrentFinalAttempt(gradingSnapshot))) { recordRuntimeDiagnostic('stale_response'); return; }
-            if (!error && data?.status === 'graded') break;
+            if (!isAttemptContextCurrent(gradingContext) || (gradingSnapshot && !isCurrentFinalAttempt(gradingSnapshot)) || (gradingReceipt?.submission_id && getSubmissionReceipt()?.submission_id !== gradingReceipt.submission_id)) { recordRuntimeDiagnostic('stale_response'); return; }
+            if (!error && data?.status === 'graded') {
+                if (data.submission_id && data.submission_id !== submissionId) return;
+                break;
+            }
             if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 500 * attempt + Math.floor(Math.random() * 750)));
         }
         if (error || !data || data.status !== 'graded') throw error || new Error(data?.message || 'Grading pending');
@@ -3206,7 +3248,7 @@ async function requestGrading(submissionId) {
     } catch (e) {
         console.warn('Submission received; grading remains pending:', e.message);
     } finally {
-        isGradingSubmission = false;
+        if (activeGradingOperation === gradingOperation) { activeGradingOperation = null; isGradingSubmission = false; }
         if (typeof checkAndApplyPendingUpdate === 'function') checkAndApplyPendingUpdate();
     }
 }

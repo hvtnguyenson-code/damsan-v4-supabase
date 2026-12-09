@@ -2187,16 +2187,13 @@ const swJs008b = fs.readFileSync('sw.js', 'utf8');
 const hsHtml008b = fs.readFileSync('hoc_sinh.html', 'utf8');
 const mig008bContent = fs.readFileSync('supabase/migrations/20260830160008_student_rpc_cutover_p0_008b.sql', 'utf8');
 
-// R138: hoc_sinh.js uses rpc_hoc_sinh_receive_submission
-assert(hsJs008b.includes("_supabase.rpc('rpc_hoc_sinh_receive_submission'"), "R138: hoc_sinh.js calls rpc_hoc_sinh_receive_submission");
+// R138/R139: both receipt protocols use the same token-bound immutable payload.
+assert(hsJs008b.includes("'rpc_hoc_sinh_receive_submission'") && hsJs008b.includes("'rpc_hoc_sinh_receive_submission_091'"),"R138: both token-bound receipt endpoints");
 recordR('R138');
-
-// R139: secure receive sends p_student_token and does NOT send p_hs_id / p_truong_id
-const receiveMatch = hsJs008b.match(/_supabase\.rpc\('rpc_hoc_sinh_receive_submission',\s*\{([\s\S]*?)\}\)/);
-assert(receiveMatch, "R139: found rpc_hoc_sinh_receive_submission call block");
-assert(receiveMatch[1].includes("p_student_token: token"), "R139: receives p_student_token");
-assert(!receiveMatch[1].includes("p_hs_id"), "R139: does not send p_hs_id");
-assert(!receiveMatch[1].includes("p_truong_id"), "R139: does not send p_truong_id");
+const receiveMatch=hsJs008b.slice(hsJs008b.indexOf("async function receiveFinalSubmission()"),hsJs008b.indexOf("async function requestGrading(")).match(/const params = \{([\s\S]*?)\};/);
+assert(receiveMatch && receiveMatch[1].includes("p_student_token: token"),"R139: receives token");
+assert(!receiveMatch[1].includes("p_hs_id")&&!receiveMatch[1].includes("p_truong_id"),"R139: no caller identity IDs");
+assert(receiveMatch[1].includes("p_student_reset_version"),"R139: binds reset generation");
 recordR('R139');
 
 // R140: reconcile uses rpc_hoc_sinh_submission_receipt_status, sends token and not p_truong_id
@@ -2206,13 +2203,11 @@ assert(receiptStatusMatch[1].includes("p_student_token: token"), "R140: sends p_
 assert(!receiptStatusMatch[1].includes("p_truong_id"), "R140: does not send p_truong_id");
 recordR('R140');
 
-// R141: all 3 violation call-sites use rpc_hoc_sinh_update_violation and do not send p_hs_id
-const violationCalls = hsJs008b.match(/_supabase\.rpc\('rpc_hoc_sinh_update_violation'[\s\S]*?\)/g) || [];
-assert.strictEqual(violationCalls.length, 3, "R141: exactly 3 violation call sites using rpc_hoc_sinh_update_violation");
-violationCalls.forEach((callStr, idx) => {
-  assert(callStr.includes("p_student_token: token"), "R141 [" + idx + "]: sends p_student_token");
-  assert(!callStr.includes("p_hs_id"), "R141 [" + idx + "]: does not send p_hs_id");
-});
+// R141: shared violation helper binds token and generation, without caller identity IDs.
+const violationBlock=hsJs008b.slice(hsJs008b.indexOf("async function reportStudentViolation("),hsJs008b.indexOf("function isStudentAuthInteractionActive()"));
+assert(violationBlock.includes("p_student_token: context.token")&&!violationBlock.includes("p_hs_id")&&!violationBlock.includes("p_truong_id"),"R141: token-bound violation");
+assert(violationBlock.includes("p_student_reset_version") && violationBlock.includes("p_room_opened_at"),"R141: generation-bound new protocol");
+assert(violationBlock.includes("'rpc_hoc_sinh_record_violation_091'") && violationBlock.includes("'rpc_hoc_sinh_update_violation'"),"R141: explicit new/legacy routes");
 recordR('R141');
 
 // R142: room lookup uses rpc_hoc_sinh_room_info and has no direct phong_thi fallback
@@ -3634,6 +3629,12 @@ assert.strictEqual(conflicting091.api.finalizeSubmissionOnce(true),true);
 await conflicting091.api.receiveFinalSubmission();
 assert.strictEqual(JSON.parse(conflicting091.localStore.get('final_damsan_room-091_hs-conf091')).state,'FINAL_PENDING');
 assert.strictEqual(conflicting091.localStore.has('receipt_damsan_room-091_hs-conf091'),false);
+assert.strictEqual(JSON.parse(conflicting091.localStore.get('final_damsan_room-091_hs-conf091')).receipt_conflict,true);
+let conflictResends091=0;
+conflicting091.mockSupabase.rpc=async()=>{conflictResends091++;return {data:null,error:null};};
+await conflicting091.api.receiveFinalSubmission();
+conflicting091.api.finalizeSubmissionOnce(true);
+assert.strictEqual(conflictResends091,0,"conflict latches automatic retries");
 const archived091=createStudentEnvironment();
 archived091.api.setState({hs_id:'hs-arch091',truong_id:'sch-091',phong_id:'room-091',room_opened_at:1000,ma_de:'091',isOffline:true});
 archived091.api.setIsExamActive(true);
