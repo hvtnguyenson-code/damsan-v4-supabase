@@ -5,7 +5,7 @@
 (function (global) {
   'use strict';
 
-  const VERSION = '20261028-choice-tabs-091';
+  const VERSION = '20261227-table-integrity';
   const DOCX_VERSION = '9.10.0';
   const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const A4_WIDTH_TWIP = 11906;
@@ -170,6 +170,7 @@
     if (el.style.textDecoration) next.underline = String(el.style.textDecoration).toLowerCase().indexOf('underline') >= 0;
     if (el.style.color) next.color = colorToHex(el.style.color, next.color);
     if (el.style.textAlign) next.alignment = el.style.textAlign;
+    else if (el.getAttribute && /^(center|right|left|justify)$/i.test(el.getAttribute('align') || '')) next.alignment = el.getAttribute('align');
     if (el.style.lineHeight) {
       const pct = parsePercent(el.style.lineHeight, null);
       if (pct != null) next.line = pct / 100;
@@ -461,9 +462,24 @@
     const rowElements = Array.from(table.rows || []);
     if (!rowElements.length) return new api.Paragraph({ children: [] });
 
-    const maxColumns = rowElements.reduce(function (max, row) {
-      return Math.max(max, Array.from(row.cells || []).reduce(function (sum, cell) { return sum + (cell.colSpan || 1); }, 0));
-    }, 0);
+    // Determine logical column positions, including cells occupied by vertical
+    // merges. docx.Table inserts native continuation cells for rowSpan.
+    const occupied = [];
+    let maxColumns = 0;
+    const logicalRows = rowElements.map(function (row, rowIndex) {
+      let col = 0;
+      return Array.from(row.cells || []).map(function (cell) {
+        const span = Math.max(1, cell.colSpan || 1);
+        const rowSpan = Math.max(1, Math.min(rowElements.length - rowIndex,
+          cell.rowSpan === 0 ? rowElements.length - rowIndex : (cell.rowSpan || 1)));
+        while (Array.from({length: span}, (_, offset) => occupied[col + offset] > rowIndex).some(Boolean)) col++;
+        const start = col;
+        for (let i = start; i < start + span; i++) occupied[i] = rowIndex + rowSpan;
+        col += span;
+        maxColumns = Math.max(maxColumns, col);
+        return { cell: cell, span: span, rowSpan: rowSpan, start: start };
+      });
+    });
 
     const percent = tablePercent(table);
     const tableWidth = Math.max(1, Math.round(ctx.contentWidthTwip * percent / 100));
@@ -472,13 +488,12 @@
     const tableBordered = isBorderedTable(table);
     const rows = [];
 
-    for (const rowEl of rowElements) {
+    for (const logicalRow of logicalRows) {
       const cells = [];
-      let colIndex = 0;
-      for (const cellEl of Array.from(rowEl.cells || [])) {
-        const span = Math.max(1, cellEl.colSpan || 1);
-        const widthTwip = columnWidths.slice(colIndex, colIndex + span).reduce(function (a, b) { return a + b; }, 0) || Math.round(tableWidth / maxColumns);
-        colIndex += span;
+      for (const entry of logicalRow) {
+        const cellEl = entry.cell;
+        const span = entry.span;
+        const widthTwip = columnWidths.slice(entry.start, entry.start + span).reduce(function (a, b) { return a + b; }, 0) || Math.round(tableWidth / maxColumns);
 
         let cellStyle = styleFromElement(cellEl, inherited);
         if (table.classList && table.classList.contains('da')) cellStyle.alignment = 'center';
@@ -506,6 +521,7 @@
           margins: { top: 72, bottom: 72, left: 90, right: 90 }
         };
         if (span > 1) cellOptions.columnSpan = span;
+        if (entry.rowSpan > 1) cellOptions.rowSpan = entry.rowSpan;
         if (String(cellEl.tagName || '').toLowerCase() === 'th' && api.ShadingType) {
           cellOptions.shading = { fill: 'F2F2F2', type: api.ShadingType.CLEAR };
         }
@@ -558,7 +574,12 @@
         continue;
       }
 
-      if (tag === 'p' || /^h[1-6]$/.test(tag)) {
+      if (tag !== 'table' && tag !== 'div' && child.querySelector && child.querySelector('table')) {
+        // A legacy/canonical fragment can contain a table inside a paragraph
+        // or inline wrapper. Never send that subtree to inlineChildren.
+        await flushInline();
+        out.push.apply(out, await containerChildren(api, child, styleFromElement(child, inherited), ctx));
+      } else if (tag === 'p' || /^h[1-6]$/.test(tag)) {
         await flushInline();
         if (tag === 'p' && isIgnorableEmptyParagraph(child)) continue;
         out.push(await paragraphFromElement(api, child, inherited, ctx));
@@ -579,7 +600,7 @@
           const t = String(e.tagName || '').toLowerCase();
           return t === 'p' || t === 'table' || t === 'hr' || /^h[1-6]$/.test(t) || t === 'div';
         });
-        if (align === 'center' && !directBlock) {
+        if (align === 'center' && !directBlock && !(child.querySelector && child.querySelector('table'))) {
           out.push(await divAsCenteredParagraph(api, child, inherited, ctx));
         } else {
           out.push.apply(out, await containerChildren(api, child, styleFromElement(child, inherited), ctx));

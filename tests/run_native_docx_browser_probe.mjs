@@ -91,6 +91,15 @@ if (snapshot && snapshot.state === 'PASS') {
   if (!base64) throw new Error('Native DOCX browser probe did not expose packed bytes');
   const fs = await import('node:fs');
   fs.writeFileSync('/tmp/native-docx-browser-078.docx', Buffer.from(base64, 'base64'));
+  const mixed = await send('Runtime.evaluate', {
+    expression: "window.__tableIntegrityProbeBase64 || ''",
+    returnByValue: true
+  });
+  if (!mixed?.result?.value) throw new Error('Mixed-exam table probe did not expose DOCX bytes');
+  fs.writeFileSync('/tmp/native-docx-table-integrity.docx', Buffer.from(mixed.result.value, 'base64'));
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('python3', ['tests/check_mixed_table_docx.py', '/tmp/native-docx-table-integrity.docx'], {stdio: 'inherit'});
+
 }
 
 try { ws.close(); } catch {}

@@ -24,7 +24,7 @@
       tryNext();
     })();
   </script>
-  <script src="print_docx_exporter.js?v=20261028-choice-tabs-091"></script>
+  <script src="print_docx_exporter.js?v=20261227-table-integrity"></script>
 
   <style>
     :root{
@@ -593,8 +593,21 @@
               "u => u",
               "strike => del",
               "b => b",
-              "i => i"
+              "i => i",
+              "p[style-name='DamSan Align Center'] => p.damsan-align-center:fresh",
+              "p[style-name='DamSan Align Right'] => p.damsan-align-right:fresh",
+              "p[style-name='DamSan Align Left'] => p.damsan-align-left:fresh",
+              "p[style-name='DamSan Align Justify'] => p.damsan-align-justify:fresh"
           ],
+          // Mammoth normally drops paragraph alignment. Map explicit Word alignment
+          // to dedicated HTML classes, without changing the text or runs.
+          ...(mammoth.transforms && mammoth.transforms.paragraph ? {
+              transformDocument: mammoth.transforms.paragraph(paragraph => {
+                  const names = {center: "Center", right: "Right", left: "Left", both: "Justify", justify: "Justify"};
+                  const name = !paragraph.numbering && names[paragraph.alignment];
+                  return name ? {...paragraph, styleId: "DamSanAlign" + name, styleName: "DamSan Align " + name} : paragraph;
+              })
+          } : {}),
           convertImage: mammoth.images.imgElement(img => {
               return img.read("base64").then(b64 => compressImage(b64, img.contentType));
           })
@@ -662,8 +675,7 @@
         htmlT = document.getElementById("pasteArea").innerHTML; if(htmlT.length < 30) throw new Error("Vui lòng dán đề gốc.");
       }
       
-      const fixedHtml = autoFixHTML(htmlT);
-      processMixing(fixedHtml);
+      processMixing(htmlT);
 
     }catch(e){ setBusy(false); setLog("❌ Lỗi: " + e.message); }
   }
@@ -766,7 +778,71 @@
     }
   }
 
+  // Treat each table and its layout paragraphs as indivisible content. A table
+  // can contain strings resembling "Câu 2:", "a)" or "Đáp án:"; none are markers.
+  function protectExamBlocks(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const root = template.content;
+    const paragraphs = new Set();
+    const paragraph = el => el && /^(P|DIV)$/i.test(el.tagName) && !el.querySelector('table,p,div');
+    const textOf = el => (el && el.textContent || '').trim();
+    const marker = text => /^(?:\[(?:NB|TH|VD|VDC)\]\s*)?(?:#|Câu\s*\d+\s*[:.\-]|PH(?:ẦN|AN)\s*(?:[123]|I{1,3})\b|[a-d]\s*[.)/]|Đáp\s*án\s*[:.])/i.test(text);
+    const unit = text => /^\(?\s*Đơn\s*vị\s*[:(]/i.test(text);
+    const source = text => /^\(?\s*Nguồn\s*[:(]/i.test(text);
+    function alignment(el) {
+      return ['center','right','left','justify'].find(value => el.classList.contains('damsan-align-' + value))
+        || String(el.style.textAlign || el.getAttribute('align') || '').toLowerCase();
+    }
+    function keep(el, fallback) {
+      if (!paragraph(el) || marker(textOf(el))) return;
+      const align = alignment(el) || fallback;
+      if (!['center','right','left','justify'].includes(align)) return;
+      el.style.textAlign = align;
+      paragraphs.add(el);
+    }
+    // Explicit alignment wins. For Word imports without paragraph alignment,
+    // only infer roles immediately adjacent to a table, not arbitrary text.
+    const tables = Array.from(root.querySelectorAll('table')).filter(el => !el.parentElement || !el.parentElement.closest('table'));
+    for (const table of tables) {
+      let before = table.previousElementSibling;
+      const after = table.nextElementSibling;
+      const hasUnit = paragraph(before) && unit(textOf(before));
+      if (hasUnit) {
+        keep(before, 'right');
+        before = before.previousElementSibling;
+      }
+      if (paragraph(before) && !marker(textOf(before)) && !/^(?:cho|dựa vào|căn cứ|bảng số liệu sau)/i.test(textOf(before))) {
+        const title = textOf(before);
+        const bold = before.querySelector('b,strong') || /bold|[6-9]00/.test(before.style.fontWeight);
+        keep(before, title && (hasUnit || bold || (title === title.toUpperCase() && /[A-ZÀ-Ỹ]/u.test(title))) ? 'center' : '');
+      }
+      if (paragraph(after) && source(textOf(after))) keep(after, 'right');
+      // Apply explicit alignments to table cells as well (Mammoth style map).
+      for (const el of table.querySelectorAll('p,div')) {
+        const align = alignment(el);
+        if (['center','right','left','justify'].includes(align)) el.style.textAlign = align;
+      }
+    }
+    const blocks = [];
+    let prefix = 'DAMSAN_BLOCK_';
+    while (html.includes('[[' + prefix)) prefix += '_';
+    for (const el of [...tables, ...paragraphs]) {
+      if (!root.contains(el)) continue;
+      const token = '[[' + prefix + blocks.length + ']]';
+      blocks.push(el.outerHTML);
+      el.replaceWith(document.createTextNode(token));
+    }
+    const tokenRe = new RegExp('\\[\\[' + prefix + '(\\d+)\\]\\]', 'g');
+    return {
+      html: template.innerHTML,
+      restore: value => (value || '').replace(tokenRe, (match, n) => blocks[Number(n)] ?? match)
+    };
+  }
+
   function parseHTMLToJSON(htmlText) {
+    const protectedBlocks = protectExamBlocks(htmlText);
+    htmlText = autoFixHTML(protectedBlocks.html);
     let imgMap = [];
     htmlText = htmlText.replace(/<img[^>]+>/gi, match => { imgMap.push(match); return `[[IMG_${imgMap.length - 1}]]`; });
     
@@ -943,7 +1019,8 @@
         groups.forEach(g => {
             if (g.isGroup) {
                 // Đóng gói leadHtml để truyền cho từng câu con
-                let leadHtml = `<b><i>${cleanContent(g.leadHtml)}</i></b>`;
+                let leadHtml = cleanContent(g.leadHtml);
+                if (protectedBlocks.restore(leadHtml) === leadHtml) leadHtml = `<b><i>${leadHtml}</i></b>`;
                 g.childQuestions.forEach(cq => {
                     parseSingleQuestion(cq, phanStr, leadHtml);
                 });
@@ -960,7 +1037,8 @@
     // Khôi phục hình ảnh
     questions.forEach(q => {
         let r = (t) => (t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m);
-        q.NoiDung = r(q.NoiDung); q.DapAnA = r(q.DapAnA); q.DapAnB = r(q.DapAnB); q.DapAnC = r(q.DapAnC); q.DapAnD = r(q.DapAnD);
+        q.NoiDung = protectedBlocks.restore(r(q.NoiDung));
+        for (const key of ['DapAnA','DapAnB','DapAnC','DapAnD']) q[key] = protectedBlocks.restore(r(q[key]));
     });
 
     if(questions.length===0) return {hopLe:false, thongBao:"⛔ Không tìm thấy câu hỏi hợp lệ. Hãy kiểm tra lại file Word."};
@@ -1063,9 +1141,20 @@
     });
     t.querySelectorAll('table').forEach(tbl => {
       tbl.setAttribute('border','1'); tbl.setAttribute('cellpadding','5'); tbl.setAttribute('cellspacing','0');
-      tbl.style.borderCollapse='collapse'; tbl.style.width='80%'; tbl.style.margin='6pt auto'; tbl.setAttribute('align','center');
+      tbl.style.borderCollapse='collapse';
+      if (!tbl.style.width && !tbl.getAttribute('width')) tbl.style.width='100%';
+      if (!tbl.style.margin) tbl.style.margin='6pt auto';
+      if (!tbl.getAttribute('align')) tbl.setAttribute('align','center');
     });
-    return t.innerHTML.replace(/<br\s*\/?>/gi, '</p><p>').replace(/<p>\s*<\/p>/gi, '').trim();
+    return t.innerHTML.trim();
+  }
+
+  function questionContentHtml(label, htmlCode) {
+    const safe = safeTextForWord(htmlCode);
+    // Block-level content must never be placed inside a paragraph (quirks
+    // mode leaves tables nested inside p, where the DOCX exporter reads text).
+    const tag = /<(?:table|div|p|br)\b/i.test(safe) ? 'div' : 'p';
+    return '<' + tag + '><b>' + label + ':</b> ' + safe + '</' + tag + '>';
   }
 
   let choiceMeasureCanvas = null;
@@ -1277,7 +1366,7 @@
 
     if (onlyExam) {
       maDes.forEach((md) => {
-        let content = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+        let content = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
 <head><meta charset="utf-8"><title>Đề ${md}</title>
 <style>
 @page WordSection1 { size: 595.3pt 841.9pt; margin: ${top}pt ${right}pt ${bot}pt ${left}pt; mso-footer-margin: 28.35pt; mso-footer: f1; }
@@ -1316,15 +1405,15 @@ table { width: 100%; border-collapse: collapse; border: none; }
 
         if(p1.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn. Thí sinh trả lời từ câu 1 đến câu ${p1.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án.</p>`; 
-          p1.forEach(c => { content += `<p><b>Câu ${c.CauSo.split('_')[1]}:</b> ${safeTextForWord(c.NoiDung)}</p>` + getLayoutHtml(c.DapAnA, c.DapAnB, c.DapAnC, c.DapAnD); }); 
+          p1.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}` + getLayoutHtml(c.DapAnA, c.DapAnB, c.DapAnC, c.DapAnD); }); 
         }
         if(p2.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN II. Câu trắc nghiệm đúng sai. Thí sinh trả lời từ câu 1 đến câu ${p2.length}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.</p>`; 
-          p2.forEach(c => { content += `<p><b>Câu ${c.CauSo.split('_')[1]}:</b> ${safeTextForWord(c.NoiDung)}</p><p style="margin-left: 14pt;">a) ${safeTextForWord(c.DapAnA)}</p><p style="margin-left: 14pt;">b) ${safeTextForWord(c.DapAnB)}</p><p style="margin-left: 14pt;">c) ${safeTextForWord(c.DapAnC)}</p><p style="margin-left: 14pt;">d) ${safeTextForWord(c.DapAnD)}</p>`; }); 
+          p2.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}<div style="margin-left: 14pt;">a) ${safeTextForWord(c.DapAnA)}</div><div style="margin-left: 14pt;">b) ${safeTextForWord(c.DapAnB)}</div><div style="margin-left: 14pt;">c) ${safeTextForWord(c.DapAnC)}</div><div style="margin-left: 14pt;">d) ${safeTextForWord(c.DapAnD)}</div>`; }); 
         }
         if(p3.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN III. Câu trắc nghiệm trả lời ngắn. Thí sinh trả lời từ câu 1 đến câu ${p3.length}.</p>`; 
-          p3.forEach(c => { content += `<p><b>Câu ${c.CauSo.split('_')[1]}:</b> ${safeTextForWord(c.NoiDung)}</p>`; }); 
+          p3.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}`; }); 
         }
 
         content += `<p style="text-align:center; font-weight:bold; font-style:normal; font-size:12pt; margin-top:20pt; margin-bottom:6pt;">----------HẾT---------</p>
@@ -1382,7 +1471,7 @@ table { width: 100%; border-collapse: collapse; border: none; }
     let left = cmToPt(document.getElementById("fp_margin_left").value); let right = cmToPt(document.getElementById("fp_margin_right").value);
     let monText = lop ? `Môn: ${m} - Lớp: ${lop}` : `Môn: ${m}`;
 
-    let content = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+    let content = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
 <head><meta charset="utf-8"><title>Đáp Án</title>
 <style>
 @page WordSection1 { size: 595.3pt 841.9pt; margin: ${top}pt ${right}pt ${bot}pt ${left}pt; mso-footer: f1; mso-footer-margin: 28.35pt; }
