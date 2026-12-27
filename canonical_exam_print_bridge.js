@@ -10,7 +10,7 @@
   'use strict';
 
   const VERSION = '20261013-canonical-room-print-080';
-  const FRAME_SRC = 'Tron_De_Trac_Nghiem_V8.html?v=20261013-canonical-room-print-080';
+  const FRAME_SRC = 'Tron_De_Trac_Nghiem_V8.html?v=20261013-canonical-room-print-080&fix=20261227-table-integrity';
   const FRAME_ID = 'canonicalPrintBridgeFrame';
   const REQUEST_TIMEOUT_MS = 20000;
 

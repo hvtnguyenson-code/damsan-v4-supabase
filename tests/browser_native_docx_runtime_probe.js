@@ -6,6 +6,112 @@
     console.log('NATIVE_DOCX_PROBE', state, text);
   };
 
+
+  async function tableIntegrityProbe() {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:1px;height:1px;border:0';
+    const loaded = new Promise((resolve, reject) => {
+      frame.onload = resolve;
+      frame.onerror = reject;
+    });
+    frame.src = '../Tron_De_Trac_Nghiem_V8.html?v=20261227-table-integrity';
+    document.body.appendChild(frame);
+    await loaded;
+    const w = frame.contentWindow;
+    const d = frame.contentDocument;
+    const check = (condition, text) => { if (!condition) throw new Error(text); };
+    const exporter = w.DamSanDocxExporter;
+    check(exporter && w.parseHTMLToJSON && w.generateExams, 'mixer unavailable');
+    const opts = { filename: 'table-integrity.docx',
+      bodyStyle: { font: 'Times New Roman', size: 12, align: 'justify', line: 1.15 },
+      marginsCm: { top: 2, right: 2, bottom: 2, left: 2 } };
+    function fixture(sourceIndex) {
+      const question = (part) => {
+        const marker = 'S' + sourceIndex + 'P' + part;
+        return '<p>Câu 1: Cho bảng số liệu:</p>' +
+          '<p style="text-align:center;font-weight:bold">TÊN BẢNG ' + marker + '</p>' +
+          '<p style="text-align:right">(Đơn vị: tấn)</p>' +
+          '<table border="1" style="width:85%"><tr><td rowspan="2"><p>Chỉ tiêu</p></td><td colspan="2"><p>Năm</p></td></tr>' +
+          '<tr><td><p>2023</p></td><td><p>2024</p></td></tr>' +
+          '<tr><td><p>Câu 9: không phải câu hỏi</p></td><td><p>1,25</p></td><td><p>2,50</p></td></tr></table>' +
+          '<p style="text-align:right">(Nguồn: KIỂM THỬ ' + marker + ')</p>' +
+          '<p>Chọn kết quả.</p>';
+      };
+      return '<p>PHẦN I</p>' + question(1) + '<p>A. Một</p><p>B. Hai</p><p>C. Ba</p><p>D. Bốn</p><p>Đáp án: A</p>' +
+        '<p>PHẦN II</p>' + question(2) + '<p>a) Một</p><p>b) Hai</p><p>c) Ba</p><p>d) Bốn</p><p>Đáp án: Đ-S-Đ-S</p>' +
+        '<p>PHẦN III</p>' + question(3) + '<p>Đáp án: 12,5</p>';
+    }
+    let capture = [];
+    let representative = null;
+    const tableFirst = w.parseHTMLToJSON('<p>PHẦN III</p><p>Câu 1:</p><table><tr><td><p>Đáp án: chỉ là dữ liệu</p></td><td>42</td></tr></table><p>Tính.</p><p>Đáp án: 42</p>');
+    check(tableFirst.hopLe && tableFirst.duLieu.length === 1 && tableFirst.duLieu[0].NoiDung.includes('<table') && tableFirst.duLieu[0].DapAnDung === "'42", 'table-first question or answer-like cell was split');
+
+    d.getElementById('optShuffleQ').checked = true;
+    d.getElementById('optShuffleP1').checked = true;
+    d.getElementById('optShuffleP2').checked = true;
+    for (let sourceIndex = 0; sourceIndex < 4; sourceIndex++) {
+      let html = fixture(sourceIndex);
+      // Simulate an importer that omitted paragraph alignment; semantic roles
+      // next to a table must still be recovered.
+      if (sourceIndex === 2) html = html.replace(/ style="text-align:(?:center|right)(?:;font-weight:bold)?"/g, '');
+      if (sourceIndex === 0) {
+        // Exercise the actual .docx -> Mammoth -> parser path, not just pasted HTML.
+        for (let n = 0; !w.mammoth && n < 50; n++) await new Promise(r => setTimeout(r, 200));
+        check(w.mammoth, 'Mammoth did not load');
+        const original = await exporter.packDocument({...opts, html: '<!DOCTYPE html><html><body>' + html + '</body></html>'});
+        const imported = await w.mammoth.convertToHtml({arrayBuffer: await original.arrayBuffer()}, w.getMammothOptions());
+        html = imported.value;
+      }
+      const parsed = w.parseHTMLToJSON(html);
+      check(parsed.hopLe && parsed.duLieu.length === 3, 'expected exactly three questions, source ' + sourceIndex);
+      for (const q of parsed.duLieu) {
+        check(q.NoiDung.includes('<table') && q.NoiDung.includes('Câu 9: không phải câu hỏi'), 'table contents lost in source ' + sourceIndex);
+      }
+      w.generateExams(parsed.duLieu, 4, 101 + sourceIndex * 4, 1);
+      const mixed = w.eval('danhSachDeThi');
+      check(mixed.length === 12, 'wrong mixed question count');
+      for (const item of mixed) {
+        const original = parsed.duLieu.find(q => q.Phan === item.Phan);
+        check(item.NoiDung === original.NoiDung, 'stimulus changed during shuffle');
+        if (item.Phan === '1') check(item['DapAn' + item.DapAnDung] === 'Một', 'P1 key mismatch');
+        if (item.Phan === '2') {
+          const expected = {Một:'Đ', Hai:'S', Ba:'Đ', Bốn:'S'};
+          ['A','B','C','D'].forEach((letter, i) => check(item.DapAnDung.split('-')[i] === expected[item['DapAn' + letter]], 'P2 key mismatch'));
+        }
+        if (item.Phan === '3') check(item.DapAnDung === "'12,5", 'P3 key mismatch');
+      }
+      capture = [];
+      w.DamSanDocxExporter = {downloadHtml: async options => {
+        capture.push(options);
+        return {filename: options.filename, size: 12345};
+      }};
+      w.exportWordExamOnly();
+      check(capture.length === 4, 'expected four exports from each input');
+      for (const options of capture) {
+        const body = new DOMParser().parseFromString(options.html, 'text/html').body;
+        const dataTables = Array.from(body.querySelectorAll('table')).filter(t => t.textContent.includes('Câu 9: không phải câu hỏi'));
+        check(dataTables.length === 3, 'missing tables in ' + options.filename);
+        dataTables.forEach((table, i) => {
+          check(!table.closest('p'), 'table nested in paragraph');
+          check(table.getAttribute('border') === '1', 'missing border');
+          check(table.rows.length === 3 && table.rows[0].cells[0].rowSpan === 2 && table.rows[0].cells[1].colSpan === 2, 'merged grid lost');
+          check(table.rows[2].cells[1].textContent.trim() === '1,25' && table.rows[2].cells[2].textContent.trim() === '2,50', 'numeric data changed');
+          check(table.previousElementSibling.style.textAlign === 'right', 'unit not right aligned');
+          check(table.previousElementSibling.previousElementSibling.style.textAlign === 'center', 'title not centered');
+          check(table.nextElementSibling.style.textAlign === 'right', 'source not right aligned');
+        });
+        if (sourceIndex === 0 && !representative) representative = options;
+      }
+    }
+    w.DamSanDocxExporter = exporter;
+    const mixedBlob = await exporter.packDocument(representative);
+    const bytes = new Uint8Array(await mixedBlob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    window.__tableIntegrityProbeBase64 = btoa(binary);
+    frame.remove();
+  }
+
   try {
     if (!window.DamSanDocxExporter) throw new Error('DamSanDocxExporter global missing');
 
@@ -60,7 +166,8 @@
     }
     window.__nativeDocxProbeBase64 = btoa(binary);
 
-    setResult('PASS', 'native DOCX converter executed in Chrome; bytes=' + bytes.length);
+    await tableIntegrityProbe();
+    setResult('PASS', 'native DOCX converter executed in Chrome; 4 sources/16 mixed exam HTMLs checked; bytes=' + bytes.length);
   } catch (error) {
     setResult('FAIL', error && error.stack ? error.stack : String(error));
   }
