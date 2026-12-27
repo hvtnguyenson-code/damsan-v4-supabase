@@ -27,3 +27,24 @@ for i, table in data_tables:
     assert alignment(blocks[i-1]) == 'right' and 'Đơn vị:' in text_of(blocks[i-1])
     assert alignment(blocks[i+1]) == 'right' and 'Nguồn:' in text_of(blocks[i+1])
 print('PASS mixed DOCX native tables, merged cells, exact numeric data and surrounding alignment')
+
+# The reported 13-column table must be native Word AutoFit-to-window, not a
+# fixed equal-width grid. Its preferred grid must fit precisely in A4 margins.
+wide = next(t for t in blocks if t.tag == '{%s}tbl' % NS['w'] and 'Yên Thượng (sông Cả)' in text_of(t))
+w = '{%s}' % NS['w']
+grid = [int(c.attrib[w+'w']) for c in wide.findall('w:tblGrid/w:gridCol', NS)]
+assert len(grid) == 13, grid
+assert grid[0] > 1.8 * max(grid[1:]), 'text label column still too narrow: '+str(grid)
+section = mixed.find('w:sectPr', NS)
+pg = section.find('w:pgSz', NS)
+margin = section.find('w:pgMar', NS)
+printable = int(pg.attrib[w+'w']) - int(margin.attrib[w+'left']) - int(margin.attrib[w+'right'])
+assert sum(grid) == printable, (grid, printable)
+layout = wide.find('w:tblPr/w:tblLayout', NS)
+assert layout.attrib[w+'type'] == 'autofit'
+width = wide.find('w:tblPr/w:tblW', NS)
+assert width.attrib[w+'type'] == 'pct' and width.attrib[w+'w'] in ('5000','100%'), width.attrib
+assert 'Trạm/Tháng' in text_of(wide) and '6245' in text_of(wide) and '295' in text_of(wide)
+for label in ('[NB]', '[TH]', '[VD]', '[VDC]'):
+    assert label not in text_of(mixed), 'cognitive metadata leaked: '+label
+print('PASS 13-column table uses native AutoFit and adaptive grid; level tags absent')

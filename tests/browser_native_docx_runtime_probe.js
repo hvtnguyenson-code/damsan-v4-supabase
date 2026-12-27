@@ -14,7 +14,7 @@
       frame.onload = resolve;
       frame.onerror = reject;
     });
-    frame.src = '../Tron_De_Trac_Nghiem_V8.html?v=20261227-table-integrity';
+    frame.src = '../Tron_De_Trac_Nghiem_V8.html?v=20261227-adaptive-table-levels';
     document.body.appendChild(frame);
     await loaded;
     const w = frame.contentWindow;
@@ -37,9 +37,16 @@
           '<p style="text-align:right">(Nguồn: KIỂM THỬ ' + marker + ')</p>' +
           '<p>Chọn kết quả.</p>';
       };
+      // Exact shape of the reported defect: row labels + twelve numeric months.
+      const wideTable = '<p style="text-align:center;font-weight:bold">BẢNG LƯU LƯỢNG 12 THÁNG</p>' +
+        '<table border="1"><tr><th>Trạm/Tháng</th>' +
+        Array.from({length:12}, (_,i)=>'<th>'+(i+1)+'</th>').join('') + '</tr>' +
+        [['Hà Nội (sông Hồng)',1023,906,854,1005,1578,3469,5891,6245,4399,2909,2024,1285],
+         ['Yên Thượng (sông Cả)',215,169,150,147,275,419,560,918,1358,1119,561,295]]
+          .map(row=>'<tr>'+row.map(v=>'<td><p>'+v+'</p></td>').join('')+'</tr>').join('')+'</table>';
       return '<p>PHẦN I</p>' + question(1) + '<p>A. Một</p><p>B. Hai</p><p>C. Ba</p><p>D. Bốn</p><p>Đáp án: A</p>' +
-        '<p>PHẦN II</p>' + question(2) + '<p>a) Một</p><p>b) Hai</p><p>c) Ba</p><p>d) Bốn</p><p>Đáp án: Đ-S-Đ-S</p>' +
-        '<p>PHẦN III</p>' + question(3) + '<p>Đáp án: 12,5</p>';
+        '<p>PHẦN II</p>' + question(2) + '<p><strong>[NB]</strong></p><p>a) Một [VD]</p><p><b>[TH]</b> b) Hai</p><p>c) Ba <span>[VDC]</span></p><p>d) Bốn [NB]</p><p>Đáp án: Đ-S-Đ-S</p>' +
+        '<p>PHẦN III</p>' + question(3) + wideTable + '<p>Đáp án: 12,5</p>';
     }
     let capture = [];
     let representative = null;
@@ -49,6 +56,10 @@
     d.getElementById('optShuffleQ').checked = true;
     d.getElementById('optShuffleP1').checked = true;
     d.getElementById('optShuffleP2').checked = true;
+    d.getElementById('optDetectStyledAnswer').checked = true;
+    const styled = w.parseHTMLToJSON('<p>PHẦN II</p><p>Câu 1: Đọc tư liệu.</p><p><b>[NB]</b> a) Một</p><p><b>[TH]</b> b) <b>Hai</b></p><p>c) Ba <b>[VD]</b></p><p>d) Bốn [VDC]</p>');
+    check(styled.hopLe && styled.duLieu[0].DapAnDung === 'S-Đ-S-S', 'bold level tag or closing bold tag corrupted styled answer key');
+
     for (let sourceIndex = 0; sourceIndex < 4; sourceIndex++) {
       let html = fixture(sourceIndex);
       // Simulate an importer that omitted paragraph alignment; semantic roles
@@ -63,6 +74,8 @@
         html = imported.value;
       }
       const parsed = w.parseHTMLToJSON(html);
+      const p2 = parsed.duLieu.find(q => q.Phan === '2');
+      check(p2 && !/\[(NB|TH|VD|VDC)\]/i.test([p2.NoiDung,p2.DapAnA,p2.DapAnB,p2.DapAnC,p2.DapAnD].join(' ')), 'level leaked from parser');
       check(parsed.hopLe && parsed.duLieu.length === 3, 'expected exactly three questions, source ' + sourceIndex);
       for (const q of parsed.duLieu) {
         check(q.NoiDung.includes('<table') && q.NoiDung.includes('Câu 9: không phải câu hỏi'), 'table contents lost in source ' + sourceIndex);
@@ -89,6 +102,9 @@
       check(capture.length === 4, 'expected four exports from each input');
       for (const options of capture) {
         const body = new DOMParser().parseFromString(options.html, 'text/html').body;
+        check(!/\[(NB|TH|VD|VDC)\]/i.test(body.textContent), 'cognitive level leaked in printable exam');
+        const wide = Array.from(body.querySelectorAll('table')).find(t => t.textContent.includes('Yên Thượng (sông Cả)'));
+        check(wide && wide.rows[0].cells.length === 13 && wide.style.width === '100%' && wide.style.tableLayout === 'auto', 'wide table not fit to page');
         const dataTables = Array.from(body.querySelectorAll('table')).filter(t => t.textContent.includes('Câu 9: không phải câu hỏi'));
         check(dataTables.length === 3, 'missing tables in ' + options.filename);
         dataTables.forEach((table, i) => {
