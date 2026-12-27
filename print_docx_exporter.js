@@ -5,7 +5,7 @@
 (function (global) {
   'use strict';
 
-  const VERSION = '20261227-table-integrity';
+  const VERSION = '20261227-adaptive-table-levels';
   const DOCX_VERSION = '9.10.0';
   const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const A4_WIDTH_TWIP = 11906;
@@ -458,6 +458,82 @@
     return new Array(count).fill(100 / count);
   }
 
+  // For question data, measure both the longest unbroken word and the whole
+  // cell. Numeric columns only need their widest value; descriptive headers
+  // are granted the remaining space. Source percentage widths are preferences,
+  // not hard constraints. All grid widths sum exactly to the printable width.
+  let tableMeasureCanvas = null;
+  function measureTableTextTwip(text, style) {
+    const size = Number(style.sizePt) || 12;
+    try {
+      if (!tableMeasureCanvas) tableMeasureCanvas = document.createElement('canvas');
+      const ctx = tableMeasureCanvas.getContext('2d');
+      if (ctx) {
+        ctx.font = (style.italics ? 'italic ' : '') + (style.bold ? 'bold ' : '') +
+          size + 'pt "' + String(style.font || 'Times New Roman').replace(/"/g, '') + '"';
+        return ctx.measureText(text).width * 15;
+      }
+    } catch (_) {}
+    return Array.from(text).reduce((sum, char) => sum + (/\s/.test(char) ? .28 : /[\d.,]/.test(char) ? .5 : .56), 0) * size * 20;
+  }
+
+  function dataColumnWidths(table, logicalRows, count, width, inherited, pad) {
+    const minima = Array(count).fill(pad * 2 + 70);
+    const preferred = minima.slice();
+    const merged = [];
+    for (const row of logicalRows) for (const entry of row) {
+      const style = styleFromElement(entry.cell, inherited);
+      if (String(entry.cell.tagName).toLowerCase() === 'th' ||
+          (entry.cell.querySelector && entry.cell.querySelector('b,strong'))) style.bold = true;
+      const text = String(entry.cell.textContent || '').replace(/\s+/g, ' ').trim();
+      const words = text.split(/\s+/);
+      const min = Math.max(0, ...words.map(word => measureTableTextTwip(word, style))) + pad * 2 + 40;
+      const want = Math.max(min, Math.min(measureTableTextTwip(text, style) + pad * 2 + 40,
+        width * (count <= 2 ? .75 : .45)));
+      if (entry.span === 1) {
+        minima[entry.start] = Math.max(minima[entry.start], min);
+        preferred[entry.start] = Math.max(preferred[entry.start], want);
+      } else {
+        merged.push({ start: entry.start, span: entry.span, min, want });
+      }
+    }
+    for (const group of merged) {
+      const ensureSpan = (values, target) => {
+        const sum = values.slice(group.start, group.start + group.span).reduce((a,b) => a+b,0);
+        if (target > sum) for (let i = group.start; i < group.start + group.span; i++) values[i] += (target - sum) / group.span;
+      };
+      ensureSpan(minima, group.min);
+      ensureSpan(preferred, group.want);
+    }
+    // Honor meaningful original column percentages when present, while never
+    // making an explicit narrow column smaller than its measured minimum.
+    const percent = inferColumnPercentages(table, count);
+    const unequal = percent.some(p => Math.abs(p - 100 / count) > .1);
+    const target = preferred.map((p,i) => Math.max(p, minima[i], unequal ? width * percent[i] / 100 : 0));
+    const sumMin = minima.reduce((a,b)=>a+b,0);
+    const sumTarget = target.reduce((a,b)=>a+b,0);
+    let sizes;
+    if (sumMin >= width) {
+      // If a dense table cannot fit every word on one line, allow Word to
+      // wrap; retain positive widths and the page-width bound.
+      sizes = minima.map(v => width * v / sumMin);
+    } else if (sumTarget >= width) {
+      sizes = minima.map((v,i) => v + (width - sumMin) * (target[i] - v) / (sumTarget - sumMin));
+    } else {
+      sizes = target.map(v => v * width / sumTarget);
+    }
+    const rounded = sizes.map(v => Math.max(1, Math.floor(v)));
+    let residual = width - rounded.reduce((a,b)=>a+b,0);
+    const order = sizes.map((v,i)=>({i, fraction:v-Math.floor(v)})).sort((a,b)=>b.fraction-a.fraction);
+    for (let i=0; residual>0; i++,residual--) rounded[order[i % count].i]++;
+    // Minimum 1 twip can increase the total for pathological very dense grids.
+    for (let i=count-1; residual<0; i=(i+count-1)%count) {
+      const col=order[i].i;
+      if (rounded[col]>1) { rounded[col]--; residual++; }
+    }
+    return rounded;
+  }
+
   async function tableFromElement(api, table, inherited, ctx) {
     const rowElements = Array.from(table.rows || []);
     if (!rowElements.length) return new api.Paragraph({ children: [] });
@@ -481,11 +557,16 @@
       });
     });
 
-    const percent = tablePercent(table);
-    const tableWidth = Math.max(1, Math.round(ctx.contentWidthTwip * percent / 100));
-    const columnPercents = inferColumnPercentages(table, maxColumns);
-    const columnWidths = columnPercents.map(function (p) { return Math.max(1, Math.round(tableWidth * p / 100)); });
+    if (!maxColumns) return new api.Paragraph({ children: [] });
     const tableBordered = isBorderedTable(table);
+    const dataTable = table.getAttribute('data-damsan-exam-table') === '1' ||
+      (tableBordered && !(table.classList && table.classList.contains('da')));
+    const percent = dataTable ? 100 : tablePercent(table);
+    const tableWidth = Math.max(maxColumns, Math.round(ctx.contentWidthTwip * percent / 100));
+    const pad = dataTable && maxColumns >= 8 ? 40 : 90;
+    const columnWidths = dataTable
+      ? dataColumnWidths(table, logicalRows, maxColumns, tableWidth, inherited, pad)
+      : inferColumnPercentages(table, maxColumns).map(p => Math.max(1, Math.round(tableWidth * p / 100)));
     const rows = [];
 
     for (const logicalRow of logicalRows) {
@@ -496,13 +577,14 @@
         const widthTwip = columnWidths.slice(entry.start, entry.start + span).reduce(function (a, b) { return a + b; }, 0) || Math.round(tableWidth / maxColumns);
 
         let cellStyle = styleFromElement(cellEl, inherited);
+        if (dataTable) { cellStyle.beforePt = 0; cellStyle.afterPt = 0; }
         if (table.classList && table.classList.contains('da')) cellStyle.alignment = 'center';
         if (String(cellEl.tagName || '').toLowerCase() === 'th') {
           cellStyle.bold = true;
           cellStyle.alignment = 'center';
         }
 
-        let children = await containerChildren(api, cellEl, cellStyle, Object.assign({}, ctx, { contentWidthTwip: widthTwip - 120 }));
+        let children = await containerChildren(api, cellEl, cellStyle, Object.assign({}, ctx, { contentWidthTwip: Math.max(1, widthTwip - pad * 2) }));
         if (!children.length) children = [new api.Paragraph({ children: [] })];
 
         const useBorder = tableBordered || cellHasBorder(cellEl);
@@ -518,7 +600,7 @@
           verticalAlign: verticalAlign,
           width: { size: widthTwip, type: api.WidthType.DXA },
           borders: useBorder ? borderSingle(api) : borderNone(api),
-          margins: { top: 72, bottom: 72, left: 90, right: 90 }
+          margins: { top: dataTable ? 40 : 72, bottom: dataTable ? 40 : 72, left: pad, right: pad }
         };
         if (span > 1) cellOptions.columnSpan = span;
         if (entry.rowSpan > 1) cellOptions.rowSpan = entry.rowSpan;
@@ -533,9 +615,9 @@
 
     return new api.Table({
       rows: rows,
-      width: { size: tableWidth, type: api.WidthType.DXA },
+      width: dataTable ? { size: 100, type: api.WidthType.PERCENTAGE } : { size: tableWidth, type: api.WidthType.DXA },
       columnWidths: columnWidths,
-      layout: api.TableLayoutType.FIXED,
+      layout: dataTable ? api.TableLayoutType.AUTOFIT : api.TableLayoutType.FIXED,
       alignment: api.AlignmentType.CENTER,
       borders: tableBordered ? borderSingle(api) : borderNone(api)
     });

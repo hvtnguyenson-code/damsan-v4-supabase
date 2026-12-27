@@ -24,7 +24,7 @@
       tryNext();
     })();
   </script>
-  <script src="print_docx_exporter.js?v=20261227-table-integrity"></script>
+  <script src="print_docx_exporter.js?v=20261227-adaptive-table-levels"></script>
 
   <style>
     :root{
@@ -752,7 +752,7 @@
 
   function findStyledAnswer(qHtml, letter, chunkHtml) {
       if (/<u\b|<\/u>|text-decoration\s*:\s*underline|<b\b|<\/b>|<strong>|<\/strong>|color\s*:\s*(?:red|#f00|rgb\(\s*255\s*,\s*0\s*,\s*0\s*\))/i.test(chunkHtml)) return true;
-      let re = new RegExp(`<[^>]*?(?:color\\s*:\\s*(?:red|#f00|rgb\\(\\s*255\\s*,\\s*0\\s*,\\s*0\\s*\\))|\\bb\\b|strong|\\bu\\b|text-decoration\\s*:\\s*underline)[^>]*>(?:\\s|<[^>]+>)*${letter}(?:\\s|<[^>]+>)*[.){/\\\\]`, 'i');
+      let re = new RegExp(`<(?!/)[^>]*?(?:color\\s*:\\s*(?:red|#f00|rgb\\(\\s*255\\s*,\\s*0\\s*,\\s*0\\s*\\))|\\bb\\b|strong|\\bu\\b|text-decoration\\s*:\\s*underline)[^>]*>(?:\\s|<[^>]+>)*${letter}(?:\\s|<[^>]+>)*[.){/\\\\]`, 'i');
       if (re.test(qHtml)) return true;
       return false;
   }
@@ -842,6 +842,24 @@
     };
   }
 
+  // Cognitive tags are authoring metadata, never student-facing text.
+  // Handle tags split over inline Word formatting and remove tag-only wrappers
+  // so a bold level label cannot be mistaken for a styled correct answer.
+  function stripCognitiveLabels(html) {
+    const value = String(html || '');
+    const gap = '(?:\\s|&nbsp;|<\\/?(?:b|strong|i|em|u|span|font|sup|sub)\\b[^>]*>)*';
+    const label = '\\[' + gap + '(?:N' + gap + 'B|T' + gap + 'H|V' + gap + 'D(?:' + gap + 'C)?)' + gap + '\\]';
+    let clean = value.replace(new RegExp(label, 'gi'), '');
+    if (clean === value) return value;
+    let previous;
+    do {
+      previous = clean;
+      clean = clean.replace(/<(b|strong|u|i|em|span|font|p|div)\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/\1>/gi, '');
+    } while (clean !== previous);
+    // The question splitter can remove opening formatting at the start.
+    return clean.replace(/^(?:\s*<\/(?:b|strong|u|i|em|span|font)>)+/gi, '');
+  }
+
   function parseHTMLToJSON(htmlText) {
     const protectedBlocks = protectExamBlocks(htmlText);
     htmlText = autoFixHTML(protectedBlocks.html);
@@ -879,7 +897,7 @@
 
     // HÀM XỬ LÝ CHUNG CHO 1 CÂU HỎI CON
     const parseSingleQuestion = (qData, phan, sharedLeadHtml = null) => {
-        let h = qData.html;
+        let h = phan === "2" ? stripCognitiveLabels(qData.html) : qData.html;
         
         // --- Xử lý tách đáp án ---
         let extractedOpts = null, ansL = "", nDung = "";
@@ -1039,7 +1057,7 @@
     // Khôi phục hình ảnh
     questions.forEach(q => {
         let r = (t) => (t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m);
-        q.NoiDung = protectedBlocks.restore(r(q.NoiDung));
+        q.NoiDung = protectedBlocks.restore(r(q.Phan === "2" ? stripCognitiveLabels(q.NoiDung) : q.NoiDung));
         for (const key of ['DapAnA','DapAnB','DapAnC','DapAnD']) q[key] = protectedBlocks.restore(r(q[key]));
     });
 
@@ -1135,16 +1153,19 @@
   // ==========================================
   function safeTextForWord(htmlCode) {
     if(!htmlCode) return "";
-    let t = document.createElement('div'); t.innerHTML = htmlCode;
+    let t = document.createElement('div'); t.innerHTML = stripCognitiveLabels(htmlCode);
     t.querySelectorAll('img').forEach(img => {
       if(img.parentElement && img.parentElement.getAttribute('align') === 'center') return;
       let div = document.createElement('div'); div.setAttribute('align', 'center'); div.style.margin = '6pt 0';
       img.parentNode.insertBefore(div, img); div.appendChild(img);
     });
     t.querySelectorAll('table').forEach(tbl => {
-      tbl.setAttribute('border','1'); tbl.setAttribute('cellpadding','5'); tbl.setAttribute('cellspacing','0');
+      tbl.setAttribute('border','1'); tbl.setAttribute('cellpadding', tbl.rows && Array.from(tbl.rows).some(row => row.cells.length >= 8) ? '2' : '5'); tbl.setAttribute('cellspacing','0');
       tbl.style.borderCollapse='collapse';
-      if (!tbl.style.width && !tbl.getAttribute('width')) tbl.style.width='100%';
+      tbl.setAttribute('data-damsan-exam-table','1');
+      tbl.style.width='100%';
+      tbl.style.maxWidth='100%';
+      tbl.style.tableLayout='auto';
       if (!tbl.style.margin) tbl.style.margin='6pt auto';
       if (!tbl.getAttribute('align')) tbl.setAttribute('align','center');
     });
