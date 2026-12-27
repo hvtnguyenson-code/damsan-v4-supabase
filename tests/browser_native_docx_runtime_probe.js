@@ -43,11 +43,17 @@
     }
     let capture = [];
     let representative = null;
+    const tableFirst = w.parseHTMLToJSON('<p>PHẦN III</p><p>Câu 1:</p><table><tr><td><p>Đáp án: chỉ là dữ liệu</p></td><td>42</td></tr></table><p>Tính.</p><p>Đáp án: 42</p>');
+    check(tableFirst.hopLe && tableFirst.duLieu.length === 1 && tableFirst.duLieu[0].NoiDung.includes('<table') && tableFirst.duLieu[0].DapAnDung === "'42", 'table-first question or answer-like cell was split');
+
     d.getElementById('optShuffleQ').checked = true;
     d.getElementById('optShuffleP1').checked = true;
     d.getElementById('optShuffleP2').checked = true;
     for (let sourceIndex = 0; sourceIndex < 4; sourceIndex++) {
       let html = fixture(sourceIndex);
+      // Simulate an importer that omitted paragraph alignment; semantic roles
+      // next to a table must still be recovered.
+      if (sourceIndex === 2) html = html.replace(/ style="text-align:(?:center|right)(?:;font-weight:bold)?"/g, '');
       if (sourceIndex === 0) {
         // Exercise the actual .docx -> Mammoth -> parser path, not just pasted HTML.
         for (let n = 0; !w.mammoth && n < 50; n++) await new Promise(r => setTimeout(r, 200));

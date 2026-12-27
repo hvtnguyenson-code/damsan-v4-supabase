@@ -781,6 +781,8 @@
   // Treat each table and its layout paragraphs as indivisible content. A table
   // can contain strings resembling "Câu 2:", "a)" or "Đáp án:"; none are markers.
   function protectExamBlocks(html) {
+    // Plain exams do not require a DOM round trip; retain the existing parser path.
+    if (!/<table\b/i.test(html)) return {html: html, restore: value => value || ''};
     const template = document.createElement('template');
     template.innerHTML = html;
     const root = template.content;
@@ -1405,15 +1407,15 @@ table { width: 100%; border-collapse: collapse; border: none; }
 
         if(p1.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn. Thí sinh trả lời từ câu 1 đến câu ${p1.length}. Mỗi câu hỏi thí sinh chỉ chọn một phương án.</p>`; 
-          p1.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}` + getLayoutHtml(c.DapAnA, c.DapAnB, c.DapAnC, c.DapAnD); }); 
+          p1.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}` + getLayoutHtml(c.DapAnA, c.DapAnB, c.DapAnC, c.DapAnD); });
         }
         if(p2.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN II. Câu trắc nghiệm đúng sai. Thí sinh trả lời từ câu 1 đến câu ${p2.length}. Trong mỗi ý a), b), c), d) ở mỗi câu, thí sinh chọn đúng hoặc sai.</p>`; 
-          p2.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}<div style="margin-left: 14pt;">a) ${safeTextForWord(c.DapAnA)}</div><div style="margin-left: 14pt;">b) ${safeTextForWord(c.DapAnB)}</div><div style="margin-left: 14pt;">c) ${safeTextForWord(c.DapAnC)}</div><div style="margin-left: 14pt;">d) ${safeTextForWord(c.DapAnD)}</div>`; }); 
+          p2.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}<div style="margin-left: 14pt;">a) ${safeTextForWord(c.DapAnA)}</div><div style="margin-left: 14pt;">b) ${safeTextForWord(c.DapAnB)}</div><div style="margin-left: 14pt;">c) ${safeTextForWord(c.DapAnC)}</div><div style="margin-left: 14pt;">d) ${safeTextForWord(c.DapAnD)}</div>`; });
         }
         if(p3.length) { 
           content += `<p style="font-weight:bold; text-align:justify; font-style:normal; margin-top:12pt; margin-bottom:6pt;">PHẦN III. Câu trắc nghiệm trả lời ngắn. Thí sinh trả lời từ câu 1 đến câu ${p3.length}.</p>`; 
-          p3.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}`; }); 
+          p3.forEach(c => { content += `${questionContentHtml('Câu ' + c.CauSo.split('_')[1], c.NoiDung)}`; });
         }
 
         content += `<p style="text-align:center; font-weight:bold; font-style:normal; font-size:12pt; margin-top:20pt; margin-bottom:6pt;">----------HẾT---------</p>
