@@ -24,6 +24,7 @@
       tryNext();
     })();
   </script>
+  <script src="exam_integrity.js?v=20261231-exam-integrity-01"></script>
   <script src="print_docx_exporter.js?v=20261227-adaptive-table-levels"></script>
 
   <style>
@@ -354,7 +355,7 @@
     if (data.type === 'DAMSAN_GET_EXAMS') {
       try {
         ev.source?.postMessage(
-          { type: 'DAMSAN_EXAMS', requestId, payload: danhSachDeThi || [] },
+          { type: 'DAMSAN_EXAMS', requestId, payload: danhSachDeThi || [], integrityVersion: DamSanExamIntegrity.VERSION },
           targetOrigin
         );
       } catch (e) {
@@ -641,28 +642,14 @@
   }
 
   function autoFixHTML(html) {
-    let h = html.replace(/&nbsp;/g, ' ');
-    
-    // Khôi phục danh sách tự động của Word
-    h = h.replace(/<(ol|ul)[^>]*>([\s\S]*?)<\/\1>/gi, function(match, tag, content) {
-        let i = 0;
-        const labels = ["A. ", "B. ", "C. ", "D. "];
-        return content.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, function(liMatch, liContent) {
-            let label = labels[i] || ""; i++;
-            let textOnly = liContent.replace(/<[^>]+>/g, '').trim();
-            if (/^[a-d]\s*[.)/]/i.test(textOnly)) { label = ""; }
-            return `<p>${label}${liContent}</p>`;
-        });
-    });
-
-    h = h.replace(/([^>\s])([A-D][:.)])/g, "$1 $2"); 
-    h = h.replace(/(^|>|\s)([A-D][:.)])([^\s<])/g, "$1$2 $3"); 
-    h = h.replace(/(^|>|\s)([Cc]âu\s*\d+\s*[:.])([^\s<])/g, "$1$2 $3"); 
-    return h;
+    // Never insert separators into the source's visible content.
+    // Explicit list labels are handled by the structural parser.
+    return html;
   }
 
   async function scanAndMix(){
     try{
+      danhSachDeThi = []; document.getElementById("kpi").style.display = "none";
       setBusy(true); setLog("⏳ Đang xử lý thuật toán bóc tách Câu Chùm (#)...");
       let htmlT = "";
       if(currentMode() === "docx"){
@@ -685,14 +672,8 @@
   // ==============================================================
   function splitQuestionsWithGroups(htmlBlocks) {
       // Tìm các dấu hiệu: "Câu X:", "[NB] Câu X:", VÀ các dấu hiệu Câu chùm "# Câu X" hoặc "# Cho đoạn tư liệu"
-      const regex = /(?:^|>|\s|&nbsp;)(?:(?:\[(?:NB|TH|VD|VDC)\](?:\s|<[^>]+>)*)?#?(?:\s|<[^>]+>)*[Cc]âu(?:\s|<[^>]+>)*\d+(?:\s|<[^>]+>)*[:.\-])|(?:(?:^|>|\s|&nbsp;)#(?!\s*[Cc]âu\s*\d+))/g;
-      
-      let matches = [];
-      let match;
-      while ((match = regex.exec(htmlBlocks)) !== null) {
-          matches.push({ index: match.index, length: match[0].length, full: match[0] });
-      }
-      
+      const matches = DamSanExamIntegrity.questionMarkers(htmlBlocks);
+
       let qs = [];
       for (let i = 0; i < matches.length; i++) {
           let start = matches[i].index + matches[i].length;
@@ -700,8 +681,8 @@
           
           let fullMatch = matches[i].full;
           let m = fullMatch.match(/\[(NB|TH|VD|VDC)\]/i);
-          let isGroupLead = fullMatch.includes('#') && !fullMatch.match(/[Cc]âu\s*\d+/i);
-          let isGroupChild = fullMatch.includes('#') && fullMatch.match(/[Cc]âu\s*\d+/i);
+          let isGroupLead = fullMatch.includes('#') && !fullMatch.match(/(?:Câu|Bài)\s*\d+/i);
+          let isGroupChild = fullMatch.includes('#') && fullMatch.match(/(?:Câu|Bài)\s*\d+/i);
           
           let contentHtml = htmlBlocks.substring(start, end);
           
@@ -735,7 +716,9 @@
               finalGroups.push(currentGroup);
           } 
           else if (q.type === "question") {
-              if (q.isGroupChild && currentGroup) {
+              if (q.isGroupChild && !currentGroup) {
+                    throw new Error("Câu chùm thiếu phần dẫn #.");
+                } else if (q.isGroupChild && currentGroup) {
                   currentGroup.childQuestions.push(q);
               } else {
                   currentGroup = null; // Cắt mạch group
@@ -750,15 +733,9 @@
       return finalGroups;
   }
 
-  function findStyledAnswer(qHtml, letter, chunkHtml) {
-      if (/<u\b|<\/u>|text-decoration\s*:\s*underline|<b\b|<\/b>|<strong>|<\/strong>|color\s*:\s*(?:red|#f00|rgb\(\s*255\s*,\s*0\s*,\s*0\s*\))/i.test(chunkHtml)) return true;
-      let re = new RegExp(`<(?!/)[^>]*?(?:color\\s*:\\s*(?:red|#f00|rgb\\(\\s*255\\s*,\\s*0\\s*,\\s*0\\s*\\))|\\bb\\b|strong|\\bu\\b|text-decoration\\s*:\\s*underline)[^>]*>(?:\\s|<[^>]+>)*${letter}(?:\\s|<[^>]+>)*[.){/\\\\]`, 'i');
-      if (re.test(qHtml)) return true;
-      return false;
-  }
-
   function processMixing(htmlSource) {
     try {
+      danhSachDeThi = []; document.getElementById("kpi").style.display = "none";
       const p = parseHTMLToJSON(htmlSource); if(!p.hopLe) throw new Error(p.thongBao);
       const sL = parseInt(document.getElementById("soLuongDe").value)||1;
       const st = parseInt(document.getElementById("startCode").value)||101;
@@ -774,6 +751,7 @@
       setBusy(false); 
       
     } catch(e) {
+      danhSachDeThi = [];
       setBusy(false); setLog("❌ Lỗi bóc tách: " + e.message);
     }
   }
@@ -846,18 +824,7 @@
   // Handle tags split over inline Word formatting and remove tag-only wrappers
   // so a bold level label cannot be mistaken for a styled correct answer.
   function stripCognitiveLabels(html) {
-    const value = String(html || '');
-    const gap = '(?:\\s|&nbsp;|<\\/?(?:b|strong|i|em|u|span|font|sup|sub)\\b[^>]*>)*';
-    const label = '\\[' + gap + '(?:N' + gap + 'B|T' + gap + 'H|V' + gap + 'D(?:' + gap + 'C)?)' + gap + '\\]';
-    let clean = value.replace(new RegExp(label, 'gi'), '');
-    if (clean === value) return value;
-    let previous;
-    do {
-      previous = clean;
-      clean = clean.replace(/<(b|strong|u|i|em|span|font|p|div)\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/\1>/gi, '');
-    } while (clean !== previous);
-    // The question splitter can remove opening formatting at the start.
-    return clean.replace(/^(?:\s*<\/(?:b|strong|u|i|em|span|font)>)+/gi, '');
+    return DamSanExamIntegrity.stripLevels(html);
   }
 
   function parseHTMLToJSON(htmlText) {
@@ -866,13 +833,8 @@
     let imgMap = [];
     htmlText = htmlText.replace(/<img[^>]+>/gi, match => { imgMap.push(match); return `[[IMG_${imgMap.length - 1}]]`; });
     
-    htmlText = htmlText.replace(/Thí\s*sinh\s*trả\s*lời\s*từ\s*câu[^<]*?đến\s*câu[^<.]*[.]?/gi, "");
+    const {p2:idxP2,p3:idxP3} = DamSanExamIntegrity.sectionBounds(htmlText);
 
-    const reP2 = /PH(?:ẦN|AN)(?:<[^>]+>|\s|&nbsp;)*(?:II|2)\b/i;
-    const reP3 = /PH(?:ẦN|AN)(?:<[^>]+>|\s|&nbsp;)*(?:III|3)\b/i;
-    let idxP2 = htmlText.search(reP2); let idxP3 = htmlText.search(reP3);
-
-    if (idxP2 !== -1 && idxP3 !== -1 && idxP3 < idxP2) idxP3 = -1;
 
     let p1H = htmlText, p2H = "", p3H = "";
     if (idxP2 !== -1 && idxP3 !== -1) {
@@ -893,156 +855,39 @@
     const cleanAns = h => (h||"").replace(/<[^>]+>/g, ' ').replace(/<[^>]*$/g, '').replace(/\s+/g, ' ').trim();
     
     let questions = [];
+    const errors = [];
     const detectStyled = document.getElementById("optDetectStyledAnswer").checked;
 
     // HÀM XỬ LÝ CHUNG CHO 1 CÂU HỎI CON
     const parseSingleQuestion = (qData, phan, sharedLeadHtml = null) => {
-        let h = phan === "2" ? stripCognitiveLabels(qData.html) : qData.html;
-        
-        // --- Xử lý tách đáp án ---
-        let extractedOpts = null, ansL = "", nDung = "";
-        
-        if (phan === "1") {
-            let optRe = /(?:^|>|\s|&nbsp;)([A-D])(?:\s|<[^>]+>)*[.)/]/gi;
-            let markers = [];
-            let mMatch;
-            while ((mMatch = optRe.exec(h)) !== null) {
-                markers.push({ letter: mMatch[1].toUpperCase(), index: mMatch.index, length: mMatch[0].length, full: mMatch[0] });
-            }
-            
-            let mA = markers.slice().reverse().find(x => x.letter === 'A');
-            let mB = markers.slice().reverse().find(x => x.letter === 'B');
-            let mC = markers.slice().reverse().find(x => x.letter === 'C');
-            let mD = markers.slice().reverse().find(x => x.letter === 'D');
-
-            if (mA && mB && mC && mD) {
-                let sortedOpts = [mA, mB, mC, mD].sort((x, y) => x.index - y.index);
-                nDung = cleanContent(h.substring(0, sortedOpts[0].index));
-                
-                let t0 = h.substring(sortedOpts[0].index + sortedOpts[0].length, sortedOpts[1].index);
-                let t1 = h.substring(sortedOpts[1].index + sortedOpts[1].length, sortedOpts[2].index);
-                let t2 = h.substring(sortedOpts[2].index + sortedOpts[2].length, sortedOpts[3].index);
-                
-                let mAns = h.match(/(?:^|>|\s)[Đđ]áp\s*[áa]n(?:<[^>]+>|\s)*[:.]\s*([A-D])/i);
-                let endD = mAns ? mAns.index : h.length;
-                let t3 = h.substring(sortedOpts[3].index + sortedOpts[3].length, endD);
-                
-                ansL = mAns ? mAns[1].toUpperCase() : "";
-                let eOpts = {
-                    'A': { text: cleanAns(t0), raw: t0 },
-                    'B': { text: cleanAns(t1), raw: t1 },
-                    'C': { text: cleanAns(t2), raw: t2 },
-                    'D': { text: cleanAns(t3), raw: t3 }
-                };
-                
-                if (!ansL && detectStyled) {
-                    let arr = ["A","B","C","D"].filter(l => findStyledAnswer(h, l, eOpts[l].raw));
-                    if (arr.length === 1) ansL = arr[0];
-                }
-                
-                // Nếu là câu chùm, ghép sharedLeadHtml vào nội dung câu
-                let finalNoiDung = nDung;
-                if (sharedLeadHtml) finalNoiDung = sharedLeadHtml + "<br>" + nDung;
-
-                questions.push({ 
-                    Phan: "1", MucDo: qData.mucDo, NoiDung: finalNoiDung, 
-                    DapAnA: eOpts['A'].text, DapAnB: eOpts['B'].text, DapAnC: eOpts['C'].text, DapAnD: eOpts['D'].text, DapAnDung: ansL,
-                    isGroupChild: qData.isGroupChild // Phục vụ cho hàm trộn
-                });
-            }
-        } 
-        else if (phan === "2") {
-            let optRe = /(?:^|>|\s|&nbsp;)([a-d])(?:\s|<[^>]+>)*[.)/]/gi;
-            let markers = [];
-            let mMatch;
-            while ((mMatch = optRe.exec(h)) !== null) {
-                markers.push({ letter: mMatch[1].toLowerCase(), index: mMatch.index, length: mMatch[0].length, full: mMatch[0] });
-            }
-            let ma = markers.slice().reverse().find(x => x.letter === 'a');
-            let mb = markers.slice().reverse().find(x => x.letter === 'b');
-            let mc = markers.slice().reverse().find(x => x.letter === 'c');
-            let md = markers.slice().reverse().find(x => x.letter === 'd');
-
-            if (ma && mb && mc && md) {
-                let sortedOpts = [ma, mb, mc, md].sort((x, y) => x.index - y.index);
-                nDung = cleanContent(h.substring(0, sortedOpts[0].index));
-                
-                let t0 = h.substring(sortedOpts[0].index + sortedOpts[0].length, sortedOpts[1].index);
-                let t1 = h.substring(sortedOpts[1].index + sortedOpts[1].length, sortedOpts[2].index);
-                let t2 = h.substring(sortedOpts[2].index + sortedOpts[2].length, sortedOpts[3].index);
-                
-                let mAns = h.match(/(?:^|>|\s)[Đđ]áp\s*[áa]n(?:<[^>]+>|\s)*[:.]\s*([\s\S]*?)$/i);
-                let endD = mAns ? mAns.index : h.length;
-                let t3 = h.substring(sortedOpts[3].index + sortedOpts[3].length, endD);
-                
-                let eOpts = {
-                    'a': { text: cleanAns(t0), raw: t0 },
-                    'b': { text: cleanAns(t1), raw: t1 },
-                    'c': { text: cleanAns(t2), raw: t2 },
-                    'd': { text: cleanAns(t3), raw: t3 }
-                };
-                
-                let ansS = "";
-                if (mAns) {
-                    ansS = cleanAns(mAns[1]).toUpperCase().replace(/[^ĐS]/g, '');
-                    if(ansS.length >= 4) ansS = ansS.substring(0,4).split('').join('-');
-                }
-                if (!ansS && detectStyled) {
-                    let sA = findStyledAnswer(h, 'a', eOpts['a'].raw) ? 'Đ' : 'S';
-                    let sB = findStyledAnswer(h, 'b', eOpts['b'].raw) ? 'Đ' : 'S';
-                    let sC = findStyledAnswer(h, 'c', eOpts['c'].raw) ? 'Đ' : 'S';
-                    let sD = findStyledAnswer(h, 'd', eOpts['d'].raw) ? 'Đ' : 'S';
-                    if (!(sA==='S' && sB==='S' && sC==='S' && sD==='S')) ansS = `${sA}-${sB}-${sC}-${sD}`;
-                }
-                
-                let finalNoiDung = nDung;
-                if (sharedLeadHtml) finalNoiDung = sharedLeadHtml + "<br>" + nDung;
-
-                questions.push({ 
-                    Phan: "2", MucDo: qData.mucDo, NoiDung: finalNoiDung, 
-                    DapAnA: eOpts['a'].text, DapAnB: eOpts['b'].text, DapAnC: eOpts['c'].text, DapAnD: eOpts['d'].text, DapAnDung: ansS,
-                    isGroupChild: qData.isGroupChild 
-                });
-            }
-        }
-        else if (phan === "3") {
-            let mAns = h.match(/(?:^|>|\s)[Đđ]áp\s*[áa]n(?:<[^>]+>|\s)*[:.]\s*([\s\S]*?)$/i);
-            nDung = cleanContent(mAns ? h.substring(0, mAns.index) : h);
-            
-            let ansStr = "";
-            if (mAns) { ansStr = cleanAns(mAns[1]); } 
-            else if (detectStyled) {
-                let spanMatch = h.match(/<span[^>]*color\s*:\s*(?:red|#f00)[^>]*>([\s\S]*?)<\/span>|<b\b[^>]*>([\s\S]*?)<\/b>|<strong[^>]*>([\s\S]*?)<\/strong>|<u\b[^>]*>([\s\S]*?)<\/u>/i);
-                if (spanMatch) {
-                    ansStr = cleanAns(spanMatch[1] || spanMatch[2] || spanMatch[3] || spanMatch[4]);
-                    nDung = cleanContent(h.replace(spanMatch[0], ''));
-                }
-            }
-            if (ansStr) ansStr = "'" + ansStr;
-            
-            let finalNoiDung = nDung;
-            if (sharedLeadHtml) finalNoiDung = sharedLeadHtml + "<br>" + nDung;
-
-            if (finalNoiDung || ansStr) {
-                questions.push({ 
-                    Phan: "3", MucDo: qData.mucDo, NoiDung: finalNoiDung, 
-                    DapAnA: "", DapAnB: "", DapAnC: "", DapAnD: "", DapAnDung: ansStr,
-                    isGroupChild: qData.isGroupChild 
-                });
-            }
+        try {
+            const h = phan === "2" ? stripCognitiveLabels(qData.html) : qData.html;
+            const parsed = phan === "3" ? DamSanExamIntegrity.splitShort(h, detectStyled)
+                : DamSanExamIntegrity.splitOptions(h, phan, detectStyled);
+            const choices = parsed.options || ["", "", "", ""];
+            const stem = cleanContent(parsed.stem);
+            const q = { Phan: phan, MucDo: qData.mucDo,
+                NoiDung: sharedLeadHtml ? sharedLeadHtml + "<br>" + stem : stem,
+                DapAnA: choices[0], DapAnB: choices[1], DapAnC: choices[2], DapAnD: choices[3],
+                DapAnDung: parsed.key, isGroupChild: qData.isGroupChild, groupId: qData.groupId };
+            questions.push(q);
+        } catch (err) {
+            errors.push("Phần " + phan + " — " + cleanAns(qData.html).slice(0,100) + ": " + err.message);
         }
     };
 
     // QUÉT TỪNG PHẦN QUA BỘ LỌC GROUP
     const parseSection = (htmlStr, phanStr) => {
         let groups = splitQuestionsWithGroups(htmlStr);
+        if (phanStr !== "1" && htmlStr.trim() && !groups.length) errors.push("Phần " + phanStr + " không có câu hỏi nhận diện được.");
         groups.forEach(g => {
             if (g.isGroup) {
+                if (!g.childQuestions.length) errors.push("Phần " + phanStr + ": nhóm câu hỏi không có câu con.");
                 // Đóng gói leadHtml để truyền cho từng câu con
                 let leadHtml = cleanContent(g.leadHtml);
                 if (protectedBlocks.restore(leadHtml) === leadHtml) leadHtml = `<b><i>${leadHtml}</i></b>`;
                 g.childQuestions.forEach(cq => {
-                    parseSingleQuestion(cq, phanStr, leadHtml);
+                    parseSingleQuestion({...cq, groupId: phanStr + ":" + groups.indexOf(g)}, phanStr, leadHtml);
                 });
             } else {
                 parseSingleQuestion(g.question, phanStr, null);
@@ -1061,6 +906,10 @@
         for (const key of ['DapAnA','DapAnB','DapAnC','DapAnD']) q[key] = protectedBlocks.restore(r(q[key]));
     });
 
+    if (errors.length) return {hopLe:false, thongBao:errors.join("\n"), duLieu:[], errors};
+    try { DamSanExamIntegrity.validateExam(questions); } catch (err) {
+      return {hopLe:false, thongBao:err.message, duLieu:[]};
+    }
     if(questions.length===0) return {hopLe:false, thongBao:"⛔ Không tìm thấy câu hỏi hợp lệ. Hãy kiểm tra lại file Word."};
     return {hopLe:true, duLieu:questions};
   }
@@ -1073,6 +922,7 @@
     const sP2 = document.getElementById("optShuffleP2").checked;
     
     danhSachDeThi = [];
+    DamSanExamIntegrity.validateExam(base);
     
     // Tự động gộp các câu chùm để khi xáo trộn chúng luôn đi cùng nhau
     const buildGroups = (arr) => {
@@ -1080,6 +930,7 @@
         let currentGroup = [];
         for(let i=0; i<arr.length; i++) {
             if(arr[i].isGroupChild) {
+                if(currentGroup.length && currentGroup[0].groupId !== arr[i].groupId) { result.push(currentGroup); currentGroup=[]; }
                 currentGroup.push(arr[i]);
             } else {
                 if(currentGroup.length > 0) { result.push(currentGroup); currentGroup = []; }
@@ -1105,15 +956,9 @@
       
       p1Flat.forEach((c, idx) => {
         c.CauSo = "P1_"+(idx+1); c.MaDe = maDe;
-        if(sP1){
-          let ansTxt = c.DapAnDung==="A"?c.DapAnA : c.DapAnDung==="B"?c.DapAnB : c.DapAnDung==="C"?c.DapAnC : c.DapAnD;
-          let opts = [{t:c.DapAnA},{t:c.DapAnB},{t:c.DapAnC},{t:c.DapAnD}];
-          shuffleArray(opts);
-          c.DapAnA=opts[0].t; c.DapAnB=opts[1].t; c.DapAnC=opts[2].t; c.DapAnD=opts[3].t;
-          c.DapAnDung = opts.findIndex(o=>o.t===ansTxt)===0?"A" : opts.findIndex(o=>o.t===ansTxt)===1?"B" : opts.findIndex(o=>o.t===ansTxt)===2?"C" : "D";
-        }
+        if(sP1) DamSanExamIntegrity.shuffleChoices(c, shuffleArray);
         // Xóa cờ GroupChild để dữ liệu đẩy lên sạch sẽ
-        delete c.isGroupChild;
+        delete c.isGroupChild; delete c.groupId;
         danhSachDeThi.push(c);
       });
 
@@ -1124,14 +969,8 @@
 
       p2Flat.forEach((c, idx) => {
         c.CauSo = "P2_"+(idx+1); c.MaDe = maDe;
-        if(sP2){
-          let arrAns = (c.DapAnDung||"").replace(/-/g, '').split(""); if(arrAns.length<4) arrAns=["Đ","Đ","Đ","Đ"];
-          let opts = [{t:c.DapAnA, a:arrAns[0]},{t:c.DapAnB, a:arrAns[1]},{t:c.DapAnC, a:arrAns[2]},{t:c.DapAnD, a:arrAns[3]}];
-          shuffleArray(opts);
-          c.DapAnA=opts[0].t; c.DapAnB=opts[1].t; c.DapAnC=opts[2].t; c.DapAnD=opts[3].t;
-          c.DapAnDung = `${opts[0].a}-${opts[1].a}-${opts[2].a}-${opts[3].a}`;
-        }
-        delete c.isGroupChild;
+        if(sP2) DamSanExamIntegrity.shuffleChoices(c, shuffleArray);
+        delete c.isGroupChild; delete c.groupId;
         danhSachDeThi.push(c);
       });
 
@@ -1142,7 +981,7 @@
 
       p3Flat.forEach((c, idx) => { 
           c.CauSo = "P3_"+(idx+1); c.MaDe = maDe; 
-          delete c.isGroupChild;
+          delete c.isGroupChild; delete c.groupId;
           danhSachDeThi.push(c); 
       });
     }
