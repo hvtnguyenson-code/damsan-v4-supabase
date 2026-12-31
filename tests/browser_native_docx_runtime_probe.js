@@ -44,7 +44,7 @@
         [['Hà Nội (sông Hồng)',1023,906,854,1005,1578,3469,5891,6245,4399,2909,2024,1285],
          ['Yên Thượng (sông Cả)',215,169,150,147,275,419,560,918,1358,1119,561,295]]
           .map(row=>'<tr>'+row.map(v=>'<td><p>'+v+'</p></td>').join('')+'</tr>').join('')+'</table>';
-      return '<p>PHẦN I</p>' + question(1) + '<p>A. Một</p><p>B. Hai</p><p>C. Ba</p><p>D. Bốn</p><p>Đáp án: A</p>' +
+      return '<p>PHẦN I</p>' + question(1) + '<p>A. Một</p><p>B. Hai</p><p>C. Ba</p><p>D. Vĩ tuyến (16°B).</p><p>Đáp án: D</p>' +
         '<p>PHẦN II</p>' + question(2) + '<p><strong>[NB]</strong></p><p>a) Một [VD]</p><p><b>[TH]</b> b) Hai</p><p>c) Ba <span>[VDC]</span></p><p>d) Bốn [NB]</p><p>Đáp án: Đ-S-Đ-S</p>' +
         '<p>PHẦN III</p>' + question(3) + wideTable + '<p>Đáp án: 12,5</p>';
     }
@@ -60,6 +60,8 @@
     const styled = w.parseHTMLToJSON('<p>PHẦN II</p><p>Câu 1: Đọc tư liệu.</p><p><b>[NB]</b> a) Một</p><p><b>[TH]</b> b) <b>Hai</b></p><p>c) Ba <b>[VD]</b></p><p>d) Bốn [VDC]</p>');
     check(styled.hopLe && styled.duLieu[0].DapAnDung === 'S-Đ-S-S', 'bold level tag or closing bold tag corrupted styled answer key');
 
+    const incomplete = w.parseHTMLToJSON('<p>Câu 1: Chọn.</p><p>A. Một</p><p>B. Hai</p><p>C. Ba</p><p>D. Bốn</p><p>Đáp án: A</p><p>Câu 2: Thiếu.</p><p>A. Một</p>');
+    check(!incomplete.hopLe && incomplete.duLieu.length === 0, 'invalid source was partially accepted');
     for (let sourceIndex = 0; sourceIndex < 4; sourceIndex++) {
       let html = fixture(sourceIndex);
       // Simulate an importer that omitted paragraph alignment; semantic roles
@@ -86,7 +88,10 @@
       for (const item of mixed) {
         const original = parsed.duLieu.find(q => q.Phan === item.Phan);
         check(item.NoiDung === original.NoiDung, 'stimulus changed during shuffle');
-        if (item.Phan === '1') check(item['DapAn' + item.DapAnDung] === 'Một', 'P1 key mismatch');
+        if (item.Phan === '1') {
+          check(item['DapAn' + item.DapAnDung] === 'Vĩ tuyến (16°B).', 'P1 key or degree notation corrupted');
+          check(['A','B','C','D'].map(l=>item['DapAn'+l]).sort().join('|') === ['Một','Hai','Ba','Vĩ tuyến (16°B).'].sort().join('|'), 'P1 choice contents corrupted');
+        }
         if (item.Phan === '2') {
           const expected = {Một:'Đ', Hai:'S', Ba:'Đ', Bốn:'S'};
           ['A','B','C','D'].forEach((letter, i) => check(item.DapAnDung.split('-')[i] === expected[item['DapAn' + letter]], 'P2 key mismatch'));

@@ -23,6 +23,8 @@ jobs:
         run: |
           node --check hoc_sinh.js
           node --check giaovien.js
+          node --check exam_integrity.js
+          node --check tests/exam_integrity_regression.js
           node --check sw.js
           node --check print_docx_exporter.js
           node --check canonical_exam_print_bridge.js
@@ -373,6 +375,7 @@ jobs:
           node tests/flex_lite_scoring_server_simulation.js
           node tests/flex_lite_teacher_config_server_simulation.js
           node tests/flex_lite_teacher_config_frontend_simulation.js
+          node tests/exam_integrity_regression.js
           node tests/multi_source_room_draft_092_simulation.js
           node tests/flat_room_draft_ui_093_simulation.js
           node tests/autoheight_multiroom_publish_094_simulation.js
@@ -466,3 +469,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/exam_runtime_091_assertions.sql
       - name: Concurrent targeted reset rejects an old pending receive
         run: bash tests/exam_runtime_091_race.sh
+
+      - name: New exam question integrity guard (no historical rewrite)
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261231090000_exam_question_integrity_guard.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/sql/exam_question_integrity_assertions.sql

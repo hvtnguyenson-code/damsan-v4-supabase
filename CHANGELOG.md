@@ -4,6 +4,14 @@ Nhật ký thay đổi, lỗi đã xử lý và quyết định kỹ thuật.
 
 ---
 
+## [20261231-exam-integrity-01] — 2026-12-31
+
+- Shared structural choice parser for Word direct import and V8 mixing: stop rewriting embedded letters/punctuation, preserve options, require complete A–D/a–d and unambiguous keys. Explicit answers take precedence; missing or unclear keys are quarantined or rejected.
+- Shuffle options with their original identities and correctness flags, not string matching; do not fabricate missing true/false keys or publish incomplete scans.
+- Validate question integrity before bank writes and all room publishing RPCs, including bulk rooms. Version the mixer bridge and block drafts created before this correction until re-mixed.
+- New SQL trigger candidate checks only new/replaced official exam rows; no existing exam or grade is rewritten. Apply only after isolated PostgreSQL and browser CI pass.
+- Tests: both actual parser paths, all 24 option permutations, malformed answers, tables and formulas, native DOCX/Mammoth browser probe and isolated SQL guard. Historical result remediation requires a separately reviewed audit.
+
 ## [20260828-submission-safety-p0] — 2026-08-28
 
 - **Root problem:** the former student RPC graded and wrote `ket_qua` in one long operation, so a timeout before grading completed had no durable raw answer receipt. The join path also deleted a local draft when `ket_qua` was absent.

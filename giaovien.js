@@ -703,6 +703,7 @@ async function roomExamDraftReadCurrentMixer() {
             if (data.type !== 'DAMSAN_EXAMS' || data.requestId !== requestId) return;
             clearTimeout(timeout);
             window.removeEventListener('message', onMsg);
+            if (data.integrityVersion !== DamSanExamIntegrity.VERSION) return reject(new Error("Công cụ trộn đề chưa cập nhật. Tải lại trang và trộn lại."));
             resolve(data.payload || []);
         }
         window.addEventListener('message', onMsg);
@@ -846,6 +847,7 @@ async function themDeHienTaiVaoBoDePhong(btnElement) {
     try {
         const ctx = roomExamDraftContext(maPhong);
         const current = await roomExamDraftReadCurrentMixer();
+        DamSanExamIntegrity.validateExam(current);
         current.forEach(q => { q.MaPhong = ctx.roomCode; });
 
         const assessmentConfig = snapshotFlexLiteAssessmentConfig();
@@ -862,6 +864,7 @@ async function themDeHienTaiVaoBoDePhong(btnElement) {
             };
         }
 
+        if (draft.batches.some(batch => batch.integrityVersion !== DamSanExamIntegrity.VERSION)) throw new Error("Bộ tạm có đề từ phiên bản trộn cũ. Xóa từng đề cũ và trộn lại trước khi thêm.");
         if (roomExamDraftConfigSignature(draft.assessmentConfig) !== roomExamDraftConfigSignature(assessmentConfig)) {
             throw new Error("Cấu hình loại bài/thang điểm hiện tại khác bộ đề tạm.");
         }
@@ -877,7 +880,7 @@ async function themDeHienTaiVaoBoDePhong(btnElement) {
         const sourceLabel = String(sourceInput?.value || '').trim() || ("Đề gốc " + (draft.batches.length + 1));
         draft.batches.push({
             batchId: 'batch_' + Date.now() + '_' + Math.random().toString(16).slice(2),
-            sourceLabel, maDeList: currentCodes, exams: current, addedAt: new Date().toISOString()
+            sourceLabel, maDeList: currentCodes, exams: current, integrityVersion: DamSanExamIntegrity.VERSION, addedAt: new Date().toISOString()
         });
         draft.updatedAt = new Date().toISOString();
 
@@ -942,6 +945,7 @@ async function dayBoDePhongLenMayChu(btnElement) {
         const ctx = roomExamDraftContext(targetRaw);
         const draft = await roomExamDraftGet(ctx.key);
         if (!draft?.batches?.length) throw new Error("Bộ đề tạm đang trống.");
+        if (draft.batches.some(batch => batch.integrityVersion !== DamSanExamIntegrity.VERSION)) throw new Error("Bộ tạm có đề trộn trước bản sửa lỗi. Xóa từng đề cũ và trộn lại để bảo đảm đáp án.");
 
         const combined = roomExamDraftCombinedExams(draft).map(q => ({ ...q, MaPhong: ctx.roomCode }));
         const codes = roomExamDraftCodes(combined);
@@ -2074,25 +2078,13 @@ window.fileToArrayBuffer = function(file) {
     });
 };
 
-window.findStyledAnswer = function(qHtml, letter, chunkHtml) {
-    if (/<u\b|<\/u>|text-decoration\s*:\s*underline|<b\b|<\/b>|<strong>|<\/strong>|color\s*:\s*(?:red|#f00|rgb\(\s*255\s*,\s*0\s*,\s*0\s*\))/i.test(chunkHtml)) return true;
-    let re = new RegExp(`<[^>]*?(?:color\\s*:\\s*(?:red|#f00|rgb\\(\\s*255\\s*,\\s*0\\s*,\\s*0\\s*\\))|\\bb\\b|strong|\\bu\\b|text-decoration\\s*:\\s*underline)[^>]*>(?:\\s|<[^>]+>)*${letter}(?:\\s|<[^>]+>)*[.){/\\\\]`, 'i');
-    if (re.test(qHtml)) return true;
-    return false;
-};
-
 window.parseHTMLToJSON = function(htmlText) {
+    const protectedBlocks = DamSanExamIntegrity.protectTables(htmlText);
+    htmlText = protectedBlocks.html;
     let imgMap = new Array();
     htmlText = htmlText.replace(/<img[^>]+>/gi, match => { imgMap.push(match); return '[[IMG_' + (imgMap.length - 1) + ']]'; });
     
-    htmlText = htmlText.replace(/Thí\s*sinh\s*trả\s*lời\s*từ\s*câu[^<]*?đến\s*câu[^<.]*[.]?/gi, "");
-    htmlText = htmlText.replace(/(?:<[^>]+>|&nbsp;|\s|,|-|\()*(?:và\s+)?(?:để\s+)?trả\s+lời(?:<[^>]+>|&nbsp;|\s)*(?:từ\s+)?(?:các\s+)?câu(?:<[^>]+>|&nbsp;|\s|\d|,|-|đến|và)+[:.\)]?/gi, ":");
-    htmlText = htmlText.replace(/(?:<[^>]+>|&nbsp;|\s)*:\s*:/g, ":");
-
-    const reP2 = /PH(?:ẦN|AN)(?:<[^>]+>|\s|&nbsp;)*(?:II|2)\b/i; 
-    const reP3 = /PH(?:ẦN|AN)(?:<[^>]+>|\s|&nbsp;)*(?:III|3)\b/i;
-    let idxP2 = htmlText.search(reP2); let idxP3 = htmlText.search(reP3);
-    if (idxP2 !== -1 && idxP3 !== -1 && idxP3 < idxP2) idxP3 = -1;
+    const {p2:idxP2,p3:idxP3} = DamSanExamIntegrity.sectionBounds(htmlText);
 
     let p1H = htmlText, p2H = "", p3H = "";
     if (idxP2 !== -1 && idxP3 !== -1) { p1H = htmlText.substring(0, idxP2); p2H = htmlText.substring(idxP2, idxP3); p3H = htmlText.substring(idxP3); } 
@@ -2103,21 +2095,11 @@ window.parseHTMLToJSON = function(htmlText) {
     let quarantine = new Array();
 
     const extractQuestions = (htmlBlocks, phanStr) => {
-        let regex = /(?:^|>|<br>|<\/?p>)(?:\s|&nbsp;)*(?:\[(NB|TH|VD|VDC)\](?:\s|<[^>]+>)*)?(#\s*[Cc]âu|#\s*[Bb]ài|#|[Cc]âu|[Bb]ài)(?:\s|<[^>]+>)*(\d+)?(?:\s|<[^>]+>)*[:.\-]?/gi;
-        
-        let matches = new Array();
-        let match;
-        while ((match = regex.exec(htmlBlocks)) !== null) {
-            matches.push({
-                index: match.index,
-                length: match[0].length,
-                mucDo: match[1] ? match[1].toUpperCase() : "NB",
-                markerRaw: match[2].toLowerCase(),
-                full: match[0]
-            });
-        }
+        const matches = DamSanExamIntegrity.questionMarkers(htmlBlocks).map(m => ({...m, markerRaw:m.markerRaw.toLowerCase()}));
+        if (phanStr !== "1" && htmlBlocks.trim() && !matches.length) throw new Error("Phần " + phanStr + " không có câu hỏi nhận diện được.");
 
         let currentSharedContext = "";
+        let groupHasChild = false;
 
         for (let i = 0; i < matches.length; i++) {
             let m = matches[i];
@@ -2136,122 +2118,48 @@ window.parseHTMLToJSON = function(htmlText) {
             let qHtml = htmlBlocks.substring(contentStart, end).replace(new RegExp("^(\\s*<[^>]+>\\s*)*"), '');
 
             if (type === 'GROUP_LEAD') {
-                currentSharedContext = qHtml;
+                if (currentSharedContext && !groupHasChild) throw new Error("Câu chùm thiếu câu con.");
+                currentSharedContext = qHtml; groupHasChild = false;
             } else {
                 if (type === 'NORMAL') {
+                    if (currentSharedContext && !groupHasChild) throw new Error("Câu chùm thiếu câu con.");
                     currentSharedContext = ""; 
                 }
 
+                if (type === "GROUP_CHILD" && !currentSharedContext) throw new Error("Câu chùm thiếu phần dẫn #.");
+                if (type === "GROUP_CHILD") groupHasChild = true;
                 let finalHtmlToParse = qHtml;
                 let finalRawHtml = rawHtml;
 
                 if (currentSharedContext !== "" && type === 'GROUP_CHILD') {
                     let prefix = "<div style=\"background:#f8f9fa; padding:10px; border-left:4px solid #1a73e8; margin-bottom:10px; font-size:14px; color:#2c3e50;\">" + currentSharedContext + "</div>";
-                    finalHtmlToParse = prefix + qHtml;
+                    finalHtmlToParse = qHtml;
                     finalRawHtml = prefix + rawHtml; 
                 }
 
                 let isSuccess = parseSingleQuestionRelaxed(finalHtmlToParse, phanStr, m.mucDo, questions, finalRawHtml);
                 
+                if (isSuccess && currentSharedContext && type === "GROUP_CHILD") {
+                    questions[questions.length-1].NoiDung = currentSharedContext + "<br>" + questions[questions.length-1].NoiDung;
+                }
                 if (!isSuccess) {
                     quarantine.push({ Phan: phanStr, MucDo: m.mucDo, RawHtml: finalRawHtml });
                 }
             }
         }
+        if (currentSharedContext && !groupHasChild) throw new Error("Câu chùm thiếu câu con.");
     };
 
     const parseSingleQuestionRelaxed = (h, phan, mucDo, validArray, rawHtmlBackup) => {
         try {
-            let nDung = "";
-            let cleanContent = (html) => (html||"").replace(/<\/?(p|div|ul|ol|li|span|font)[^>]*>/gi, '<br>').replace(/(<br>\s*)+/gi, '<br>').replace(/^<br>|<br>$/gi, '').replace(new RegExp("<[^>]*$"), '').trim();
-            let cleanAns = (html) => (html||"").replace(new RegExp("<[^>]+>", "g"), ' ').replace(new RegExp("<[^>]*$"), '').replace(/\s+/g, ' ').trim();
-
-            if (phan === "1") {
-                let optRe = /(?:^|>|\s|&nbsp;|<br>|<p>)([A-D])(?:\s|<[^>]+>)*[.)/]/gi;
-                let markers = new Array(); let mMatch;
-                while ((mMatch = optRe.exec(h)) !== null) markers.push({ letter: mMatch[1].toUpperCase(), index: mMatch.index, length: mMatch[0].length });
-                
-                let mA = markers.slice().reverse().find(x => x.letter === 'A');
-                let mB = markers.slice().reverse().find(x => x.letter === 'B');
-                let mC = markers.slice().reverse().find(x => x.letter === 'C');
-                let mD = markers.slice().reverse().find(x => x.letter === 'D');
-                
-                if (!mA || !mB || !mC || !mD) return false;
-
-                let sortedOpts = [mA, mB, mC, mD].sort((x, y) => x.index - y.index);
-                nDung = cleanContent(h.substring(0, sortedOpts[0].index));
-                
-                let t0 = h.substring(sortedOpts[0].index + sortedOpts[0].length, sortedOpts[1].index);
-                let t1 = h.substring(sortedOpts[1].index + sortedOpts[1].length, sortedOpts[2].index);
-                let t2 = h.substring(sortedOpts[2].index + sortedOpts[2].length, sortedOpts[3].index);
-                
-                let mAns = h.match(/(?:^|>|\s|<br>|<p>)[Đđ]áp\s*(?:[áa]n|[sS]ố)(?:<[^>]+>|\s)*[:.]\s*([A-D])/i);
-                let endD = mAns ? mAns.index : h.length;
-                let t3 = h.substring(sortedOpts[3].index + sortedOpts[3].length, endD);
-                
-                let ansL = mAns ? mAns[1].toUpperCase() : "";
-                
-                if (!ansL) { 
-                    let arrTemp = new Array('A', 'B', 'C', 'D');
-                    let optContents = new Array(t0, t1, t2, t3);
-                    let arr = arrTemp.filter(l => window.findStyledAnswer(h, l, optContents[arrTemp.indexOf(l)])); 
-                    if (arr.length === 1) ansL = arr[0]; 
-                }
-
-                validArray.push({ Phan: "1", MucDo: mucDo, NoiDung: nDung, DapAnA: cleanAns(t0), DapAnB: cleanAns(t1), DapAnC: cleanAns(t2), DapAnD: cleanAns(t3), DapAnDung: ansL, RawHtmlFallback: rawHtmlBackup });
-                return true;
-            }
-            else if (phan === "2") {
-                let optRe = /(?:^|>|\s|&nbsp;|<br>|<p>)([a-d])(?:\s|<[^>]+>)*[.)/]/gi;
-                let markers = new Array(); let mMatch;
-                while ((mMatch = optRe.exec(h)) !== null) markers.push({ letter: mMatch[1].toLowerCase(), index: mMatch.index, length: mMatch[0].length });
-                
-                let ma = markers.slice().reverse().find(x => x.letter === 'a');
-                let mb = markers.slice().reverse().find(x => x.letter === 'b');
-                let mc = markers.slice().reverse().find(x => x.letter === 'c');
-                let md = markers.slice().reverse().find(x => x.letter === 'd');
-
-                if (!ma || !mb || !mc || !md) return false;
-
-                let sortedOpts = [ma, mb, mc, md].sort((x, y) => x.index - y.index);
-                nDung = cleanContent(h.substring(0, sortedOpts[0].index));
-                
-                let t0 = h.substring(sortedOpts[0].index + sortedOpts[0].length, sortedOpts[1].index);
-                let t1 = h.substring(sortedOpts[1].index + sortedOpts[1].length, sortedOpts[2].index);
-                let t2 = h.substring(sortedOpts[2].index + sortedOpts[2].length, sortedOpts[3].index);
-                
-                let mAns = h.match(/(?:^|>|\s|<br>|<p>)[Đđ]áp\s*(?:[áa]n|[sS]ố)(?:<[^>]+>|\s)*[:.]\s*([\s\S]*?)$/i);
-                let endD = mAns ? mAns.index : h.length;
-                let t3 = h.substring(sortedOpts[3].index + sortedOpts[3].length, endD);
-                
-                let eOpts = { 'a': { raw: t0 }, 'b': { raw: t1 }, 'c': { raw: t2 }, 'd': { raw: t3 } };
-                let ansS = "";
-                if (mAns) { ansS = cleanAns(mAns[1]).toUpperCase().replace(new RegExp("[^ĐS]", "g"), ''); if(ansS.length >= 4) ansS = ansS.substring(0,4).split('').join('-'); }
-                if (!ansS) {
-                    let sA = window.findStyledAnswer(h, 'a', eOpts['a'].raw) ? 'Đ' : 'S'; let sB = window.findStyledAnswer(h, 'b', eOpts['b'].raw) ? 'Đ' : 'S'; let sC = window.findStyledAnswer(h, 'c', eOpts['c'].raw) ? 'Đ' : 'S'; let sD = window.findStyledAnswer(h, 'd', eOpts['d'].raw) ? 'Đ' : 'S';
-                    if (!(sA==='S' && sB==='S' && sC==='S' && sD==='S')) ansS = `${sA}-${sB}-${sC}-${sD}`;
-                }
-
-                validArray.push({ Phan: "2", MucDo: mucDo, NoiDung: nDung, DapAnA: cleanAns(t0), DapAnB: cleanAns(t1), DapAnC: cleanAns(t2), DapAnD: cleanAns(t3), DapAnDung: ansS, RawHtmlFallback: rawHtmlBackup });
-                return true;
-            }
-            else if (phan === "3") {
-                let mAns = h.match(/(?:^|>|\s|<br>|<p>)[Đđ]áp\s*(?:[áa]n|[sS]ố)(?:<[^>]+>|\s)*[:.]\s*([\s\S]*?)$/i);
-                nDung = cleanContent(mAns ? h.substring(0, mAns.index) : h);
-                let ansStr = "";
-                if (mAns) { ansStr = cleanAns(mAns[1]); } 
-                else {
-                    let spanMatch = h.match(/<span[^>]*color\s*:\s*(?:red|#f00)[^>]*>([\s\S]*?)<\/span>|<b\b[^>]*>([\s\S]*?)<\/b>|<strong[^>]*>([\s\S]*?)<\/strong>|<u\b[^>]*>([\s\S]*?)<\/u>/i);
-                    if (spanMatch) { ansStr = cleanAns(spanMatch[1] || spanMatch[2] || spanMatch[3] || spanMatch[4]); nDung = cleanContent(h.replace(spanMatch[0], '')); }
-                }
-                if (ansStr) ansStr = "'" + ansStr; 
-                
-                if (!nDung && !ansStr) return false;
-
-                validArray.push({ Phan: "3", MucDo: mucDo, NoiDung: nDung, DapAnA: "", DapAnB: "", DapAnC: "", DapAnD: "", DapAnDung: ansStr, RawHtmlFallback: rawHtmlBackup });
-                return true;
-            }
-            return false;
+            const cleanContent = html => (html||"").replace(/<\/?(p|div|ul|ol|li|span|font)[^>]*>/gi,'<br>').replace(/(<br>\s*)+/gi,'<br>').replace(/^<br>|<br>$/gi,'').replace(/<[^>]*$/,'').trim();
+            const parsed = phan === "3" ? DamSanExamIntegrity.splitShort(h, true)
+                : DamSanExamIntegrity.splitOptions(h, phan, true);
+            const choices = parsed.options || ["", "", "", ""];
+            validArray.push({ Phan: phan, MucDo: mucDo, NoiDung: cleanContent(parsed.stem),
+                DapAnA: choices[0], DapAnB: choices[1], DapAnC: choices[2], DapAnD: choices[3],
+                DapAnDung: parsed.key, RawHtmlFallback: rawHtmlBackup });
+            return true;
         } catch(e) {
             return false;
         }
@@ -2260,16 +2168,21 @@ window.parseHTMLToJSON = function(htmlText) {
     extractQuestions(p1H, "1"); extractQuestions(p2H, "2"); extractQuestions(p3H, "3");
     
     questions.forEach(q => {
-        let r = (t) => (t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m);
+        let r = (t) => protectedBlocks.restore((t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m));
         q.NoiDung = r(q.NoiDung); q.DapAnA = r(q.DapAnA); q.DapAnB = r(q.DapAnB); q.DapAnC = r(q.DapAnC); q.DapAnD = r(q.DapAnD);
         q.RawHtmlFallback = r(q.RawHtmlFallback);
     });
     
     quarantine.forEach(q => {
-        let r = (t) => (t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m);
+        let r = (t) => protectedBlocks.restore((t||"").replace(/\[\[IMG_(\d+)\]\]/g, (m, p1) => imgMap[parseInt(p1)] || m));
         q.RawHtml = r(q.RawHtml);
     });
 
+    for (let i=questions.length-1; i>=0; i--) {
+        const q=questions[i];
+        try { DamSanExamIntegrity.validateQuestion(q); }
+        catch (err) { quarantine.push({Phan:q.Phan, MucDo:q.MucDo, RawHtml:q.RawHtmlFallback, Error:err.message}); questions.splice(i,1); }
+    }
     if(questions.length===0 && quarantine.length===0) return {hopLe:false, thongBao:"⛔ Không tìm thấy cấu trúc câu hỏi nào. Hãy kiểm tra định dạng file Word."};
     
     return {hopLe:true, duLieu: questions, quarantine: quarantine};
@@ -2365,7 +2278,7 @@ window.renderQuarantineItem = function() {
     document.getElementById('qrt-mucdo').value = current.MucDo || "NB";
     
     document.getElementById('qrt-noidung').innerHTML = "";
-    document.getElementById('qrt-a1').value = ""; document.getElementById('qrt-b1').value = ""; document.getElementById('qrt-c1').value = ""; document.getElementById('qrt-d1').value = ""; document.getElementById('qrt-dapan1').value = "A";
+    document.getElementById('qrt-a1').value = ""; document.getElementById('qrt-b1').value = ""; document.getElementById('qrt-c1').value = ""; document.getElementById('qrt-d1').value = ""; document.getElementById('qrt-dapan1').selectedIndex = -1;
     document.getElementById('qrt-a2').value = ""; document.getElementById('qrt-b2').value = ""; document.getElementById('qrt-c2').value = ""; document.getElementById('qrt-d2').value = ""; document.getElementById('qrt-dapan2').value = "";
     document.getElementById('qrt-dapan3').value = "";
     
@@ -2373,6 +2286,7 @@ window.renderQuarantineItem = function() {
 };
 
 window.skipQuarantineItem = function() {
+    if (!confirm("Bỏ câu này sẽ làm giảm số câu của đề. Xác nhận bỏ câu?")) return;
     qrtState.pending.shift();
     renderQuarantineItem();
 };
@@ -2408,6 +2322,7 @@ window.saveQuarantineItem = function() {
         cauHoi.DapAnDung = dapAn;
     }
     
+    try { DamSanExamIntegrity.validateQuestion(cauHoi); } catch (err) { return alert(err.message); }
     qrtState.valid.push(cauHoi);
     qrtState.pending.shift();
     renderQuarantineItem();
@@ -2430,6 +2345,7 @@ window.closeQuarantine = function(isForceClose) {
 
 window.continueProcessingFile = async function(cauHoiGoc, mode, btn, logEl, oldText, params) {
     try {
+        DamSanExamIntegrity.validateExam(cauHoiGoc);
         if (mode === 'direct') {
             if (!params.maPhong) throw new Error("Vui lòng nhập Mã Phòng Thi!");
             logEl.innerText = "Đang thực hiện thuật toán trộn đề...";
@@ -2514,6 +2430,7 @@ function themCauHoiThuCong() {
         cauHoi.DapAnDung = dapAn; 
     } 
     
+    try { DamSanExamIntegrity.validateQuestion(cauHoi); } catch (err) { return alert(err.message); }
     danhSachThuCong.push(cauHoi); 
     document.getElementById("manNoiDung").innerHTML = ""; 
     document.getElementById("manA1").value = ""; 
@@ -2568,9 +2485,8 @@ function dayDeThuCong() {
     btn.disabled = true; 
     
     const assessmentConfig = snapshotFlexLiteAssessmentConfig();
-    generateExams(danhSachThuCong, soLuongDe, maPhong, startCode, stepCode); 
-    
     try {
+        generateExams(danhSachThuCong, soLuongDe, maPhong, startCode, stepCode);
         validateFlexLiteAssessmentForSave(danhSachDeThi, assessmentConfig);
     } catch (valErr) {
         btn.innerText = oldText;
@@ -2594,7 +2510,8 @@ function dayDeThuCong() {
 }
 
 function generateExams(cauHoiGoc, soLuongDe, maPhong, startCode = 101, stepCode = 1) { 
-    danhSachDeThi = new Array(); 
+    danhSachDeThi = new Array();
+    DamSanExamIntegrity.validateExam(cauHoiGoc);
     for (let i = 0; i < soLuongDe; i++) { 
         const maDe = startCode + (i * stepCode); 
         let deThiClone = JSON.parse(JSON.stringify(cauHoiGoc)); 
@@ -2607,28 +2524,7 @@ function generateExams(cauHoiGoc, soLuongDe, maPhong, startCode = 101, stepCode 
             cauHoi.CauSo = "P1_" + (idx + 1); 
             cauHoi.MaPhong = maPhong; 
             cauHoi.MaDe = maDe.toString(); 
-            let dapAnDungText = ""; 
-            if (cauHoi.DapAnDung === "A") dapAnDungText = cauHoi.DapAnA; 
-            if (cauHoi.DapAnDung === "B") dapAnDungText = cauHoi.DapAnB; 
-            if (cauHoi.DapAnDung === "C") dapAnDungText = cauHoi.DapAnC; 
-            if (cauHoi.DapAnDung === "D") dapAnDungText = cauHoi.DapAnD; 
-            
-            let options = new Array();
-            options.push({ text: cauHoi.DapAnA });
-            options.push({ text: cauHoi.DapAnB });
-            options.push({ text: cauHoi.DapAnC });
-            options.push({ text: cauHoi.DapAnD });
-            shuffleArray(options); 
-
-            cauHoi.DapAnA = options[0].text; 
-            cauHoi.DapAnB = options[1].text; 
-            cauHoi.DapAnC = options[2].text; 
-            cauHoi.DapAnD = options[3].text; 
-            
-            if (options[0].text === dapAnDungText) cauHoi.DapAnDung = "A"; 
-            if (options[1].text === dapAnDungText) cauHoi.DapAnDung = "B"; 
-            if (options[2].text === dapAnDungText) cauHoi.DapAnDung = "C"; 
-            if (options[3].text === dapAnDungText) cauHoi.DapAnDung = "D"; 
+            DamSanExamIntegrity.shuffleChoices(cauHoi, shuffleArray);
             danhSachDeThi.push(cauHoi); 
         }); 
         
@@ -2637,19 +2533,7 @@ function generateExams(cauHoiGoc, soLuongDe, maPhong, startCode = 101, stepCode 
             cauHoi.CauSo = "P2_" + (idx + 1); 
             cauHoi.MaPhong = maPhong; 
             cauHoi.MaDe = maDe.toString(); 
-            let arrDung = String(cauHoi.DapAnDung).split("-"); 
-            let optionsP2 = new Array();
-            optionsP2.push({ text: cauHoi.DapAnA, ans: arrDung[0] });
-            optionsP2.push({ text: cauHoi.DapAnB, ans: arrDung[1] });
-            optionsP2.push({ text: cauHoi.DapAnC, ans: arrDung[2] });
-            optionsP2.push({ text: cauHoi.DapAnD, ans: arrDung[3] });
-
-            shuffleArray(optionsP2); 
-            cauHoi.DapAnA = optionsP2[0].text; 
-            cauHoi.DapAnB = optionsP2[1].text; 
-            cauHoi.DapAnC = optionsP2[2].text; 
-            cauHoi.DapAnD = optionsP2[3].text; 
-            cauHoi.DapAnDung = `${optionsP2[0].ans}-${optionsP2[1].ans}-${optionsP2[2].ans}-${optionsP2[3].ans}`; 
+            DamSanExamIntegrity.shuffleChoices(cauHoi, shuffleArray);
             danhSachDeThi.push(cauHoi); 
         }); 
         
@@ -2765,7 +2649,7 @@ async function luuDeThiLenNhieuPhongSupabase(deThiArray, assessmentConfig, roomC
     if (!Array.isArray(roomCodes) || roomCodes.length < 2) {
         throw new Error("Cần ít nhất 2 phòng cho thao tác đẩy đồng loạt.");
     }
-    if (!Array.isArray(deThiArray) || deThiArray.length === 0) return { status: 'success', room_count: 0 };
+    DamSanExamIntegrity.validateExam(deThiArray);
 
     validateFlexLiteAssessmentForSave(deThiArray, assessmentConfig);
     const rowsToInsert = buildRoomExamRpcRows(deThiArray, assessmentConfig);
@@ -2786,7 +2670,7 @@ async function luuDeThiLenNhieuPhongSupabase(deThiArray, assessmentConfig, roomC
 }
 
 async function luuDeThiLenSupabase(deThiArray, assessmentConfig = null) {
-    if(deThiArray.length === 0) return {status: 'success'};
+    DamSanExamIntegrity.validateExam(deThiArray);
     let maPhong = deThiArray[0].MaPhong;
 
     if (assessmentConfig) {
@@ -2997,6 +2881,7 @@ async function layDeTuIframe(btnElement) {
                 if (!data || data.type !== 'DAMSAN_EXAMS' || data.requestId !== requestId) return;
                 clearTimeout(timeout);
                 window.removeEventListener('message', onMsg);
+                if (data.integrityVersion !== DamSanExamIntegrity.VERSION) return reject(new Error("Công cụ trộn đề chưa cập nhật. Tải lại trang và trộn lại."));
                 resolve(data.payload || new Array());
             }
 
@@ -3162,6 +3047,8 @@ async function bankRead() {
 }
 
 async function bankWrite(action, payload = {}) {
+    if (action === 'insert') DamSanExamIntegrity.validateExam(payload.rows);
+    if (action === 'update') DamSanExamIntegrity.validateQuestion(payload.fields || {});
     if (gvData.quyen === 'Admin') {
         if (action === 'delete_all') {
             const context = getBankWorkspaceContext({ isWrite: true, allowAllSubjects: true });

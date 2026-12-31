@@ -238,6 +238,7 @@ function createVMEnv(domValues = {}) {
 // 1. Setup Online Parser (giaovien.js)
 const gvContext = createVMEnv();
 vm.createContext(gvContext);
+vm.runInContext(fs.readFileSync("exam_integrity.js","utf8"), gvContext);
 vm.runInContext(gvJs, gvContext);
 
 assert(typeof gvContext.parseHTMLToJSON === 'function', 'parseHTMLToJSON must exist in giaovien.js');
@@ -257,6 +258,7 @@ assert(v8Script, 'Could not find script block with parseHTMLToJSON in Tron_De_Tr
 
 const v8Context = createVMEnv();
 vm.createContext(v8Context);
+vm.runInContext(fs.readFileSync("exam_integrity.js","utf8"), v8Context);
 vm.runInContext(v8Script, v8Context);
 
 assert(typeof v8Context.parseHTMLToJSON === 'function', 'parseHTMLToJSON must be defined in V8 script');
